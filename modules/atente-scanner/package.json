@@ -1,0 +1,10 @@
+{
+  "name": "atente-scanner",
+  "version": "0.1.0",
+  "description": "On-device timetable scanning for Atente: OCR with boxes and confidence, table ruling detection, PDF rendering and document scanner.",
+  "main": "src/index.ts",
+  "license": "UNLICENSED",
+  "author": "Atente",
+  "homepage": "https://atente.app",
+  "private": true
+}

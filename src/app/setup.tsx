@@ -1,8 +1,8 @@
-import { Image } from 'expo-image';
-import * as ImagePicker from 'expo-image-picker';
 import { useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 
+import { ClassReviewCard, ClassReviewEditor, needsReview } from '@/components/scan/class-review';
+import { CropEditor } from '@/components/scan/crop-editor';
 import { ActionButton, Card, colors, PageHeader, Screen } from '@/components/mvp-ui';
 import {
   sortEvents,
@@ -12,77 +12,182 @@ import {
   type AnalyzeAgendaResponse,
   type ClassEvent,
 } from '@/lib/schedule';
+import {
+  captureWithCamera,
+  cropImage,
+  isDocumentScannerAvailable,
+  isScannerAvailable,
+  pickFromGallery,
+  pickPdf,
+  readOnDevice,
+  rotateImage,
+  toUploadableBase64,
+  type CropRect,
+  type SourceImage,
+} from '@/lib/scanner/device';
+import type { DraftClass } from '@/lib/scanner/types';
 
-type Step = 'pick' | 'analyzing' | 'review';
-type PickedImage = { uri: string; base64: string; mimeType: string };
+type Step = 'source' | 'adjust' | 'reading' | 'review';
+/** 'device' = read on the phone (free, private). 'ai' = Gemini on our server (opt-in). */
+type ReadMethod = 'device' | 'ai';
 
-const STEP_NUMBER: Record<Step, number> = { pick: 1, analyzing: 2, review: 3 };
+const STEP_NUMBER: Record<Step, number> = { source: 1, adjust: 2, reading: 2, review: 3 };
 
-async function analyzeAgenda(image: PickedImage) {
+async function analyzeWithAi(image: SourceImage) {
+  const { base64, mimeType } = await toUploadableBase64(image);
   // Relative URL hits the Expo dev server in development. For production native
   // builds, set the expo-router plugin `origin` in app.json to the deployed server.
   const response = await fetch('/api/agenda/analyze', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ imageBase64: image.base64, mimeType: image.mimeType }),
+    body: JSON.stringify({ imageBase64: base64, mimeType }),
   });
   const data = (await response.json()) as AnalyzeAgendaResponse;
   if ('error' in data) throw new Error(data.error);
   return data;
 }
 
+function messageOf(error: unknown, fallback: string) {
+  return error instanceof Error && error.message ? error.message : fallback;
+}
+
+function toClassEvent({ uncertain: _u, issues: _i, ...event }: DraftClass): ClassEvent {
+  return event;
+}
+
 export default function SetupScreen() {
-  const { completeSetup } = useSchedule();
-  const [step, setStep] = useState<Step>('pick');
-  const [image, setImage] = useState<PickedImage | null>(null);
-  const [events, setEvents] = useState<ClassEvent[]>([]);
+  const { completeSetup, skipSetup, isUpdatingSchedule, cancelScheduleUpdate } = useSchedule();
+  const [step, setStep] = useState<Step>('source');
+  const [pages, setPages] = useState<SourceImage[]>([]);
+  const [pageCount, setPageCount] = useState(0);
+  const [pageIndex, setPageIndex] = useState(0);
+  /** The page after rotation; cropping happens right before reading. */
+  const [image, setImage] = useState<SourceImage | null>(null);
+  const [readImage, setReadImage] = useState<SourceImage | null>(null);
+  const [method, setMethod] = useState<ReadMethod>('device');
+  const [classes, setClasses] = useState<DraftClass[]>([]);
   const [warnings, setWarnings] = useState<string[]>([]);
+  const [editing, setEditing] = useState<DraftClass | 'new' | null>(null);
   const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
 
-  async function pickImage() {
+  // ---------- stage 1 ----------
+
+  function openImages(next: SourceImage[], total = next.length) {
+    setPages(next);
+    setPageCount(total);
+    setPageIndex(0);
+    setImage(next[0]);
     setError('');
-    const result = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ['images'],
-      base64: true,
-      quality: 0.7,
-    });
-    const asset = result.canceled ? null : result.assets[0];
-    if (!asset) return;
-    if (!asset.base64) {
-      setError('Não conseguimos abrir essa imagem. Tente outra.');
-      return;
+    if (isScannerAvailable) {
+      setStep('adjust');
+    } else {
+      // Expo Go / web: no on-device reader in this build, only the AI reader.
+      void read(next[0], 'ai');
     }
-    // expo-image-picker always encodes `base64` as JPEG.
-    setImage({ uri: asset.uri, base64: asset.base64, mimeType: 'image/jpeg' });
   }
 
-  async function analyze() {
-    if (!image) return;
+  async function acquire(source: 'camera' | 'gallery' | 'pdf') {
     setError('');
-    setStep('analyzing');
+    setBusy(true);
     try {
-      const result = await analyzeAgenda(image);
-      setEvents(
-        sortEvents(result.events.map((event, index) => ({ ...event, id: `${Date.now()}-${index}` }))),
-      );
-      setWarnings(result.warnings);
+      if (source === 'pdf') {
+        const pdf = await pickPdf();
+        if (pdf) openImages(pdf.pages, pdf.pageCount);
+      } else {
+        const picked = source === 'camera' ? await captureWithCamera() : await pickFromGallery();
+        if (picked) openImages([picked]);
+      }
+    } catch (e) {
+      setError(messageOf(e, 'Não foi possível abrir esse arquivo. Tente outro.'));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  // ---------- stage 2 ----------
+
+  function choosePage(index: number) {
+    setPageIndex(index);
+    setImage(pages[index]);
+  }
+
+  async function rotate() {
+    if (!image) return;
+    setBusy(true);
+    try {
+      setImage(await rotateImage(image));
+    } catch (e) {
+      setError(messageOf(e, 'Não foi possível girar a imagem.'));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function confirmCrop(crop: CropRect) {
+    if (!image) return;
+    setBusy(true);
+    try {
+      const cropped = await cropImage(image, crop);
+      await read(cropped, 'device');
+    } catch (e) {
+      setError(messageOf(e, 'Não foi possível recortar a imagem.'));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  // ---------- stages 3–6 ----------
+
+  async function read(target: SourceImage, nextMethod: ReadMethod) {
+    setError('');
+    setReadImage(target);
+    setMethod(nextMethod);
+    setStep('reading');
+    try {
+      if (nextMethod === 'device') {
+        const outcome = await readOnDevice(target);
+        setClasses(outcome.classes);
+        setWarnings(outcome.warnings);
+      } else {
+        const result = await analyzeWithAi(target);
+        const stamp = Date.now();
+        setClasses(
+          sortEvents(
+            result.events.map((event, index) => ({ ...event, id: `${stamp}-${index}` })),
+          ).map((event) => ({ ...event, uncertain: [], issues: [] })),
+        );
+        setWarnings(result.warnings);
+      }
       setStep('review');
     } catch (e) {
-      setError(
-        e instanceof Error && e.message
-          ? e.message
-          : 'Não foi possível analisar a imagem agora. Tente de novo.',
-      );
-      setStep('pick');
+      setError(messageOf(e, 'Não foi possível ler a imagem agora. Tente de novo.'));
+      setStep(isScannerAvailable ? 'adjust' : 'source');
     }
   }
 
-  async function save(next: ClassEvent[]) {
+  // ---------- stage 7 ----------
+
+  function saveEdit(item: DraftClass) {
+    setClasses((current) => {
+      const exists = current.some((c) => c.id === item.id);
+      const next = exists ? current.map((c) => (c.id === item.id ? item : c)) : [...current, item];
+      return next;
+    });
+    setEditing(null);
+  }
+
+  function removeClass(id: string) {
+    setClasses((current) => current.filter((c) => c.id !== id));
+    setEditing(null);
+  }
+
+  async function save() {
     setError('');
     setIsSaving(true);
     try {
-      await completeSetup(next);
+      await completeSetup(sortEvents(classes.map(toClassEvent)));
     } catch (e) {
       console.error('[setup] failed to save schedule', e);
       setError('Não foi possível salvar agora. Tente de novo.');
@@ -90,17 +195,17 @@ export default function SetupScreen() {
     }
   }
 
-  function removeEvent(id: string) {
-    setEvents((current) => current.filter((event) => event.id !== id));
-  }
-
   function startOver() {
+    setPages([]);
     setImage(null);
-    setEvents([]);
+    setReadImage(null);
+    setClasses([]);
     setWarnings([]);
     setError('');
-    setStep('pick');
+    setStep('source');
   }
+
+  const toCheck = classes.filter(needsReview).length;
 
   return (
     <Screen>
@@ -111,33 +216,51 @@ export default function SetupScreen() {
         </View>
       </View>
 
-      {step === 'pick' ? (
+      {step === 'source' ? (
         <>
           <PageHeader
             eyebrow="CONFIGURAÇÃO"
             title="Vamos montar sua semana"
-            subtitle="Envie um print da sua grade de aulas. A gente lê e monta sua agenda para você revisar." />
+            subtitle={
+              isScannerAvailable
+                ? 'Mostre sua grade de aulas. A leitura acontece no seu celular: a imagem não sai dele.'
+                : 'Envie um print da sua grade de aulas. A gente lê e monta sua agenda para você revisar.'
+            }
+          />
 
           <Card>
-            <Text style={styles.cardTitle}>Dicas para um bom print</Text>
+            <Text style={styles.cardTitle}>Dicas para uma boa leitura</Text>
             <Tip text="Mostre a semana inteira, com os dias e horários visíveis." />
-            <Tip text="Pode ser do portal da faculdade, do app da escola ou de uma planilha." />
-            <Tip text="Evite cortar o nome das disciplinas." />
+            <Tip text="Print do portal da faculdade é melhor que foto. PDF exportado também funciona." />
+            <Tip text="Se tiver legenda com nomes das disciplinas e professores, inclua." />
           </Card>
 
-          {image ? (
-            <Card style={styles.previewCard}>
-              <Image
-                source={{ uri: image.uri }}
-                style={styles.preview}
-                contentFit="contain"
-                accessibilityLabel="Print selecionado da agenda"
+          {isScannerAvailable ? (
+            <>
+              <ActionButton
+                label={busy ? 'Abrindo…' : 'Escolher print da galeria'}
+                disabled={busy}
+                onPress={() => acquire('gallery')}
               />
-              <ActionButton label="Analisar minha agenda" onPress={analyze} />
-              <ActionButton label="Escolher outra imagem" variant="secondary" onPress={pickImage} />
-            </Card>
+              <ActionButton
+                label={isDocumentScannerAvailable ? 'Escanear com a câmera' : 'Fotografar a grade'}
+                variant="secondary"
+                disabled={busy}
+                onPress={() => acquire('camera')}
+              />
+              <ActionButton
+                label="Importar PDF"
+                variant="secondary"
+                disabled={busy}
+                onPress={() => acquire('pdf')}
+              />
+            </>
           ) : (
-            <ActionButton label="Escolher print da galeria" onPress={pickImage} />
+            <ActionButton
+              label="Escolher print da galeria"
+              disabled={busy}
+              onPress={() => acquire('gallery')}
+            />
           )}
 
           {error ? (
@@ -147,22 +270,58 @@ export default function SetupScreen() {
           ) : null}
 
           <ActionButton
-            label="Pular por enquanto"
+            label={isUpdatingSchedule ? 'Cancelar' : 'Pular por enquanto'}
             variant="quiet"
             disabled={isSaving}
-            onPress={() => save([])}
+            onPress={isUpdatingSchedule ? cancelScheduleUpdate : skipSetup}
           />
         </>
       ) : null}
 
-      {step === 'analyzing' ? (
-        <Card style={styles.analyzingCard}>
+      {step === 'adjust' && image ? (
+        <>
+          <PageHeader eyebrow="AJUSTE" title="Enquadre a grade" />
+          {pages.length > 1 ? (
+            <View style={styles.pageRow}>
+              {pages.map((page, index) => (
+                <Pressable
+                  key={page.uri}
+                  accessibilityRole="radio"
+                  accessibilityState={{ checked: index === pageIndex }}
+                  onPress={() => choosePage(index)}
+                  style={[styles.pageChip, index === pageIndex ? styles.pageChipSelected : null]}>
+                  <Text style={[styles.pageChipText, index === pageIndex ? styles.pageChipTextSelected : null]}>
+                    Página {index + 1}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+          ) : null}
+          {pageCount > pages.length ? (
+            <Text style={styles.bodyText}>
+              Mostrando as {pages.length} primeiras de {pageCount} páginas.
+            </Text>
+          ) : null}
+          <CropEditor image={image} busy={busy} onRotate={rotate} onConfirm={confirmCrop} />
+          {error ? (
+            <Text accessibilityRole="alert" style={styles.errorText}>
+              {error}
+            </Text>
+          ) : null}
+          <ActionButton label="Escolher outra imagem" variant="quiet" disabled={busy} onPress={startOver} />
+        </>
+      ) : null}
+
+      {step === 'reading' ? (
+        <Card style={styles.readingCard}>
           <ActivityIndicator size="large" color={colors.primary} />
           <Text accessibilityRole="header" style={styles.cardTitle}>
             Lendo sua agenda…
           </Text>
           <Text style={styles.bodyText}>
-            Isso costuma levar alguns segundos. Você vai poder revisar tudo antes de salvar.
+            {method === 'device'
+              ? 'No seu celular, sem enviar a imagem. Você vai revisar tudo antes de salvar.'
+              : 'Isso costuma levar alguns segundos. Você vai poder revisar tudo antes de salvar.'}
           </Text>
         </Card>
       ) : null}
@@ -171,12 +330,15 @@ export default function SetupScreen() {
         <>
           <PageHeader
             eyebrow="REVISÃO"
-            title={events.length ? 'Confira suas aulas' : 'Não encontramos aulas'}
+            title={classes.length ? 'Confira suas aulas' : 'Não encontramos aulas'}
             subtitle={
-              events.length
-                ? 'Remova o que não estiver certo. Você poderá ajustar depois.'
-                : 'Tente um print com os dias e horários mais visíveis.'
-            } />
+              classes.length
+                ? toCheck
+                  ? 'Toque nas aulas marcadas em amarelo para conferir. Você também pode editar qualquer outra.'
+                  : 'Toque numa aula para editar ou remover.'
+                : 'Ajuste o recorte para mostrar só a tabela, ou adicione as aulas à mão.'
+            }
+          />
 
           {warnings.length ? (
             <Card style={styles.warningCard}>
@@ -189,62 +351,75 @@ export default function SetupScreen() {
           ) : null}
 
           {WEEKDAYS.map((day) => {
-            const dayEvents = events.filter((event) => event.weekday === day);
-            if (!dayEvents.length) return null;
+            const dayClasses = sortEvents(classes.filter((c) => c.weekday === day));
+            if (!dayClasses.length) return null;
             return (
               <Card key={day}>
                 <Text style={styles.dayTitle}>{WEEKDAY_LABELS[day]}</Text>
-                {dayEvents.map((event) => (
-                  <View key={event.id} style={styles.eventRow}>
-                    <Text style={styles.eventTime}>
-                      {event.start}
-                      {'\n'}
-                      {event.end}
-                    </Text>
-                    <View style={styles.eventCopy}>
-                      <Text style={styles.eventTitle}>{event.title}</Text>
-                      {event.location || event.professor || event.notes ? (
-                        <Text style={styles.bodyText}>
-                          {[event.location, event.professor, event.notes].filter(Boolean).join(' · ')}
-                        </Text>
-                      ) : null}
-                    </View>
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityLabel={`Remover ${event.title}`}
-                      hitSlop={8}
-                      onPress={() => removeEvent(event.id)}>
-                      <Text style={styles.removeText}>Remover</Text>
-                    </Pressable>
-                  </View>
+                {dayClasses.map((item) => (
+                  <ClassReviewCard key={item.id} item={item} onPress={() => setEditing(item)} />
                 ))}
               </Card>
             );
           })}
 
-          {events.length ? (
+          <ActionButton label="Adicionar aula que faltou" variant="secondary" onPress={() => setEditing('new')} />
+
+          {classes.length ? (
             <ActionButton
               label={
                 isSaving
                   ? 'Salvando…'
-                  : `Salvar ${events.length} ${events.length === 1 ? 'aula' : 'aulas'} na agenda`
+                  : `Salvar ${classes.length} ${classes.length === 1 ? 'aula' : 'aulas'} na agenda`
               }
               disabled={isSaving}
-              onPress={() => save(events)}
+              onPress={save}
             />
+          ) : null}
+          {toCheck && classes.length ? (
+            <Text style={styles.footnote}>
+              {toCheck === 1 ? '1 aula ainda está marcada' : `${toCheck} aulas ainda estão marcadas`} para
+              conferir. Dá para salvar assim e corrigir depois na Agenda.
+            </Text>
           ) : null}
           {error ? (
             <Text accessibilityRole="alert" style={styles.errorText}>
               {error}
             </Text>
           ) : null}
-          <ActionButton
-            label="Enviar outro print"
-            variant="secondary"
-            disabled={isSaving}
-            onPress={startOver}
-          />
+
+          {isScannerAvailable && image ? (
+            <ActionButton
+              label="Ajustar recorte e ler de novo"
+              variant="quiet"
+              disabled={isSaving}
+              onPress={() => setStep('adjust')}
+            />
+          ) : null}
+          <ActionButton label="Usar outra imagem" variant="quiet" disabled={isSaving} onPress={startOver} />
+          {method === 'device' && !classes.length && readImage ? (
+            <>
+              <ActionButton
+                label="Tentar a leitura com IA"
+                variant="quiet"
+                disabled={isSaving}
+                onPress={() => read(readImage, 'ai')}
+              />
+              <Text style={styles.footnote}>
+                A leitura com IA envia a imagem recortada para o nosso servidor.
+              </Text>
+            </>
+          ) : null}
         </>
+      ) : null}
+
+      {editing ? (
+        <ClassReviewEditor
+          item={editing === 'new' ? null : editing}
+          onCancel={() => setEditing(null)}
+          onSave={saveEdit}
+          onRemove={removeClass}
+        />
       ) : null}
     </Screen>
   );
@@ -290,6 +465,12 @@ const styles = StyleSheet.create({
     fontSize: 14,
     lineHeight: 21,
   },
+  footnote: {
+    color: colors.muted,
+    fontSize: 13,
+    lineHeight: 19,
+    textAlign: 'center',
+  },
   tipRow: {
     flexDirection: 'row',
     gap: 10,
@@ -305,14 +486,32 @@ const styles = StyleSheet.create({
   tipText: {
     flex: 1,
   },
-  previewCard: {
-    alignItems: 'stretch',
+  pageRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
   },
-  preview: {
-    width: '100%',
-    aspectRatio: 3 / 4,
+  pageChip: {
+    minHeight: 40,
+    justifyContent: 'center',
+    paddingHorizontal: 14,
     borderRadius: 12,
-    backgroundColor: colors.background,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+  },
+  pageChipSelected: {
+    backgroundColor: colors.primarySoft,
+    borderColor: colors.primary,
+  },
+  pageChipText: {
+    color: colors.muted,
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  pageChipTextSelected: {
+    color: colors.primary,
+    fontWeight: '700',
   },
   errorText: {
     color: colors.accent,
@@ -320,7 +519,7 @@ const styles = StyleSheet.create({
     lineHeight: 20,
     textAlign: 'center',
   },
-  analyzingCard: {
+  readingCard: {
     alignItems: 'center',
     paddingVertical: 32,
     marginTop: 40,
@@ -336,32 +535,5 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     letterSpacing: 0.6,
     textTransform: 'uppercase',
-  },
-  eventRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    paddingVertical: 6,
-  },
-  eventTime: {
-    width: 46,
-    color: colors.muted,
-    fontSize: 13,
-    fontWeight: '600',
-    lineHeight: 18,
-  },
-  eventCopy: {
-    flex: 1,
-    gap: 2,
-  },
-  eventTitle: {
-    color: colors.ink,
-    fontSize: 15,
-    fontWeight: '600',
-  },
-  removeText: {
-    color: colors.accent,
-    fontSize: 13,
-    fontWeight: '700',
   },
 });

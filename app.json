@@ -1,36 +1,45 @@
 {
   "expo": {
-    "name": "my-app",
+    "name": "Atente",
     "slug": "my-app",
     "version": "1.0.0",
     "orientation": "portrait",
-    "icon": "./assets/images/icon.png",
+    "icon": "./assets/images/brand/icon.png",
     "scheme": "myapp",
     "userInterfaceStyle": "automatic",
     "ios": {
-      "icon": "./assets/expo.icon"
+      "icon": "./assets/images/brand/icon.png",
+      "bundleIdentifier": "app.atente"
     },
     "android": {
       "adaptiveIcon": {
-        "backgroundColor": "#E6F4FE",
-        "foregroundImage": "./assets/images/android-icon-foreground.png",
-        "backgroundImage": "./assets/images/android-icon-background.png",
-        "monochromeImage": "./assets/images/android-icon-monochrome.png"
+        "backgroundColor": "#1F96D8",
+        "foregroundImage": "./assets/images/brand/adaptive-foreground.png",
+        "monochromeImage": "./assets/images/brand/adaptive-monochrome.png"
       },
-      "predictiveBackGestureEnabled": false
+      "predictiveBackGestureEnabled": false,
+      "permissions": [
+        "android.permission.SCHEDULE_EXACT_ALARM"
+      ],
+      "package": "app.atente"
     },
     "web": {
       "output": "server",
-      "favicon": "./assets/images/favicon.png"
+      "favicon": "./assets/images/brand/favicon.png"
     },
     "plugins": [
       "expo-router",
       [
         "expo-splash-screen",
         {
-          "backgroundColor": "#208AEF",
-          "image": "./assets/images/splash-icon.png",
-          "imageWidth": 76
+          "backgroundColor": "#FFFFFF",
+          "image": "./assets/images/brand/splash-icon.png",
+          "imageWidth": 180,
+          "resizeMode": "contain",
+          "dark": {
+            "backgroundColor": "#0F2E40",
+            "image": "./assets/images/brand/splash-icon.png"
+          }
         }
       ],
       "expo-status-bar",
@@ -38,12 +47,21 @@
       [
         "expo-image-picker",
         {
-          "photosPermission": "O Ritmo usa suas fotos para ler o print da sua agenda acadêmica.",
-          "cameraPermission": false,
+          "photosPermission": "O Atente usa suas fotos para ler o print da sua agenda acadêmica.",
+          "cameraPermission": "O Atente usa a câmera para fotografar sua grade de horários.",
           "microphonePermission": false
         }
       ],
-      "expo-sqlite"
+      "expo-sqlite",
+      [
+        "expo-notifications",
+        {
+          "icon": "./assets/images/brand/notification-icon.png",
+          "color": "#1F96D8",
+          "defaultChannel": "lembretes",
+          "enableRemoteNotifications": false
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true,

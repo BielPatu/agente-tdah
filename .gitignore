@@ -42,4 +42,8 @@ example
 /ios
 /android
 
-Add-Content .gitignore "`ngrade.png"
+# local test screenshots (may contain personal data)
+grade.png
+
+# local native module build output
+modules/*/android/build/

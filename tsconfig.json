@@ -8,6 +8,9 @@
       ],
       "@/assets/*": [
         "./assets/*"
+      ],
+      "atente-scanner": [
+        "./modules/atente-scanner/src"
       ]
     }
   },
