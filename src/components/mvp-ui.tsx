@@ -1,3 +1,4 @@
+import { Image } from 'expo-image';
 import type { PropsWithChildren } from 'react';
 import {
   Pressable,
@@ -13,17 +14,25 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 export const colors = {
-  background: '#F7F7F2',
+  // Identidade visual: #0CE1E3, #C1CCD2, #72E6F6, #8CE999, #1F96D8
+  background: '#F3F8FB',
   surface: '#FFFFFF',
-  ink: '#25352D',
-  muted: '#66736B',
-  primary: '#426B52',
-  primarySoft: '#E8F0E9',
-  border: '#E6E9E3',
-  accent: '#D27A55',
-  accentSoft: '#F9EEE8',
-  lavender: '#F0EDF7',
-  yellow: '#F7F0D9',
+  ink: '#123447',
+  muted: '#5B7180',
+  primary: '#1F96D8',
+  primarySoft: '#E2F3FB',
+  border: '#DCE5EA',
+  accent: '#E0763F',
+  accentSoft: '#FDEEE6',
+  lavender: '#E6F9FD',
+  yellow: '#EAFBEF',
+  // Paleta da marca
+  cyan: '#0CE1E3',
+  sky: '#72E6F6',
+  mint: '#8CE999',
+  silver: '#C1CCD2',
+  navy: '#0F2E40',
+  navySoft: '#1C4A63',
 };
 
 export function Screen({ children }: PropsWithChildren) {
@@ -38,21 +47,39 @@ export function Screen({ children }: PropsWithChildren) {
   );
 }
 
+/** The app's round logo, shown beside every screen title. */
+export function AppLogo({ size = 40 }: { size?: number }) {
+  return (
+    <Image
+      source={require('@/assets/images/brand/logo.png')}
+      style={{ width: size, height: size }}
+      contentFit="contain"
+      accessibilityIgnoresInvertColors
+      accessible={false}
+    />
+  );
+}
+
 export function PageHeader({
   eyebrow,
   title,
   subtitle,
+  showLogo = true,
 }: {
   eyebrow?: string;
   title: string;
   subtitle?: string;
+  showLogo?: boolean;
 }) {
   return (
     <View style={styles.header}>
       {eyebrow ? <Text style={styles.eyebrow}>{eyebrow}</Text> : null}
-      <Text accessibilityRole="header" style={styles.title}>
-        {title}
-      </Text>
+      <View style={styles.titleRow}>
+        {showLogo ? <AppLogo /> : null}
+        <Text accessibilityRole="header" style={styles.titleText}>
+          {title}
+        </Text>
+      </View>
       {subtitle ? <Text style={styles.subtitle}>{subtitle}</Text> : null}
     </View>
   );
@@ -110,7 +137,7 @@ export function TextField({
       <Text style={styles.fieldLabel}>{label}</Text>
       <TextInput
         accessibilityLabel={label}
-        placeholderTextColor="#849087"
+        placeholderTextColor="#8A9AA4"
         style={[styles.input, props.multiline ? styles.multiline : null]}
         {...props}
       />
@@ -142,7 +169,13 @@ const styles = StyleSheet.create({
     letterSpacing: 0.8,
     textTransform: 'uppercase',
   },
-  title: {
+  titleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  titleText: {
+    flex: 1,
     color: colors.ink,
     fontSize: 28,
     lineHeight: 34,

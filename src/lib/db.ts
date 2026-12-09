@@ -4,7 +4,7 @@ import type { SQLiteDatabase } from 'expo-sqlite';
  * Bump this and add a new `if (version === N)` block for every schema change.
  * Never edit a block that already shipped: users' databases have already run it.
  */
-const DATABASE_VERSION = 2;
+const DATABASE_VERSION = 3;
 
 export async function migrateDbIfNeeded(db: SQLiteDatabase) {
   const row = await db.getFirstAsync<{ user_version: number }>('PRAGMA user_version');
@@ -33,6 +33,11 @@ export async function migrateDbIfNeeded(db: SQLiteDatabase) {
   if (version === 1) {
     await db.execAsync(`ALTER TABLE class_events ADD COLUMN professor TEXT;`);
     version = 2;
+  }
+
+  if (version === 2) {
+    await db.execAsync(`ALTER TABLE class_events ADD COLUMN event_date TEXT;`);
+    version = 3;
   }
 
   await db.execAsync(`PRAGMA user_version = ${DATABASE_VERSION}`);

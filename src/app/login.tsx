@@ -1,119 +1,302 @@
+import { Image } from 'expo-image';
+import { StatusBar } from 'expo-status-bar';
 import { useState } from 'react';
-import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { ActionButton, Card, colors, PageHeader, Screen } from '@/components/mvp-ui';
+import { ActionButton, colors } from '@/components/mvp-ui';
 import { useAuth } from '@/lib/auth';
+import { GoogleError } from '@/lib/google';
+
+const HIGHLIGHTS = [
+  { icon: '📸', label: 'Sua grade pelo print' },
+  { icon: '🔔', label: 'Lembretes na hora certa' },
+  { icon: '📅', label: 'Integra com o Google Agenda' },
+];
 
 export default function LoginScreen() {
-  const { signInWithGoogle, isSigningIn } = useAuth();
+  const { signInWithGoogle, signInDemo, canUseGoogle, isSigningIn } = useAuth();
   const [error, setError] = useState('');
 
   async function handleGoogle() {
     setError('');
     try {
       await signInWithGoogle();
-    } catch {
-      setError('Não foi possível entrar agora. Tente de novo quando quiser.');
+    } catch (e) {
+      if (e instanceof GoogleError && e.cancelled) return;
+      setError(
+        e instanceof GoogleError
+          ? e.message
+          : 'Não foi possível entrar agora. Tente de novo quando quiser.',
+      );
     }
   }
 
   return (
-    <Screen>
-      <View style={styles.brand}>
-        <View style={styles.logo}>
-          <Text style={styles.logoText}>R</Text>
-        </View>
-        <Text style={styles.brandName}>Ritmo</Text>
-      </View>
+    <View style={styles.root}>
+      <StatusBar style="light" />
+      <SafeAreaView edges={['top', 'left', 'right']} style={styles.safeArea}>
+        <ScrollView
+          bounces={false}
+          contentContainerStyle={styles.scroll}
+          keyboardShouldPersistTaps="handled">
+          <View style={styles.hero}>
+            {/* Soft brand-colored shapes behind the logo. */}
+            <View style={[styles.blob, styles.blobCyan]} />
+            <View style={[styles.blob, styles.blobMint]} />
+            <View style={[styles.blob, styles.blobBlue]} />
 
-      <PageHeader
-        eyebrow="BOAS-VINDAS"
-        title="Organize seu dia no seu ritmo"
-        subtitle="Entre com sua conta Google para guardar suas atividades e rotinas." />
+            <View style={styles.logoHalo}>
+              <Image
+                source={require('@/assets/images/brand/splash-icon.png')}
+                style={styles.logo}
+                contentFit="contain"
+                accessibilityLabel="Logo do Atente"
+              />
+            </View>
 
-      <Card>
-        <View style={styles.googleMark}>
-          <Text style={styles.googleMarkText}>G</Text>
-        </View>
-        <Text accessibilityRole="header" style={styles.cardTitle}>
-          Entrar com Google
-        </Text>
-        <Text style={styles.bodyText}>
-          Usamos sua conta apenas para identificar você e, se quiser, considerar seus compromissos
-          da agenda.
-        </Text>
+            <Text accessibilityRole="header" style={styles.wordmark}>
+              Atente<Text style={styles.wordmarkDot}>.</Text>
+            </Text>
+            <Text style={styles.tagline}>Foco no que importa, um passo de cada vez.</Text>
+          </View>
 
-        <ActionButton
-          label={isSigningIn ? 'Entrando…' : 'Continuar com Google'}
-          disabled={isSigningIn}
-          onPress={handleGoogle}
-        />
-        {isSigningIn ? <ActivityIndicator color={colors.primary} /> : null}
+          <View style={styles.sheet}>
+            <View style={styles.sheetHeader}>
+              <Text style={styles.sheetTitle}>Boas-vindas</Text>
+              <Text style={styles.bodyText}>
+                Organize aulas, prazos e rotina num só lugar, no seu ritmo.
+              </Text>
+            </View>
 
-        {error ? (
-          <Text accessibilityRole="alert" style={styles.errorText}>
-            {error}
-          </Text>
-        ) : null}
-      </Card>
+            <View style={styles.highlights}>
+              {HIGHLIGHTS.map((item) => (
+                <View key={item.label} style={styles.highlight}>
+                  <Text style={styles.highlightIcon}>{item.icon}</Text>
+                  <Text style={styles.highlightLabel}>{item.label}</Text>
+                </View>
+              ))}
+            </View>
 
-      <Text style={styles.footnote}>
-        Protótipo: o login é simulado e nenhum dado é enviado ao Google.
-      </Text>
-    </Screen>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Continuar com Google"
+              accessibilityState={{ disabled: isSigningIn, busy: isSigningIn }}
+              disabled={isSigningIn}
+              onPress={handleGoogle}
+              style={({ pressed }) => [
+                styles.googleButton,
+                pressed ? styles.googleButtonPressed : null,
+                isSigningIn ? styles.disabled : null,
+              ]}>
+              {isSigningIn ? (
+                <ActivityIndicator color={colors.primary} />
+              ) : (
+                <View style={styles.googleIcon}>
+                  <Text style={styles.googleIconText}>G</Text>
+                </View>
+              )}
+              <Text style={styles.googleButtonText}>
+                {isSigningIn ? 'Entrando…' : 'Continuar com Google'}
+              </Text>
+            </Pressable>
+
+            {error ? (
+              <Text accessibilityRole="alert" style={styles.errorText}>
+                {error}
+              </Text>
+            ) : null}
+
+            {signInDemo ? (
+              <ActionButton label="Entrar sem Google (teste)" variant="quiet" onPress={signInDemo} />
+            ) : null}
+
+            <Text style={styles.footnote}>
+              {canUseGoogle
+                ? 'Usamos sua conta só para identificar você. Seus dados ficam neste aparelho.'
+                : 'O login com Google só funciona no app instalado (build de desenvolvimento), não no Expo Go nem na web.'}
+            </Text>
+          </View>
+        </ScrollView>
+      </SafeAreaView>
+    </View>
   );
 }
 
+const LOGO_SIZE = 128;
+
 const styles = StyleSheet.create({
-  brand: {
-    flexDirection: 'row',
+  root: {
+    flex: 1,
+    backgroundColor: colors.navy,
+  },
+  safeArea: {
+    flex: 1,
+  },
+  scroll: {
+    flexGrow: 1,
+  },
+  hero: {
+    flexGrow: 1,
+    minHeight: 340,
     alignItems: 'center',
-    gap: 10,
-    marginTop: 24,
+    justifyContent: 'center',
+    paddingHorizontal: 28,
+    paddingTop: 32,
+    paddingBottom: 48,
+    overflow: 'hidden',
+  },
+  blob: {
+    position: 'absolute',
+    borderRadius: 999,
+  },
+  blobCyan: {
+    width: 260,
+    height: 260,
+    top: -90,
+    right: -80,
+    backgroundColor: colors.cyan,
+    opacity: 0.12,
+  },
+  blobMint: {
+    width: 180,
+    height: 180,
+    bottom: 10,
+    left: -70,
+    backgroundColor: colors.mint,
+    opacity: 0.12,
+  },
+  blobBlue: {
+    width: 120,
+    height: 120,
+    top: 60,
+    left: 30,
+    backgroundColor: colors.primary,
+    opacity: 0.18,
+  },
+  logoHalo: {
+    width: LOGO_SIZE + 28,
+    height: LOGO_SIZE + 28,
+    borderRadius: (LOGO_SIZE + 28) / 2,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(114, 230, 246, 0.12)',
+    borderWidth: 1,
+    borderColor: 'rgba(114, 230, 246, 0.35)',
   },
   logo: {
-    width: 40,
-    height: 40,
-    borderRadius: 12,
-    backgroundColor: colors.primary,
-    alignItems: 'center',
-    justifyContent: 'center',
+    width: LOGO_SIZE,
+    height: LOGO_SIZE,
   },
-  logoText: {
+  wordmark: {
+    marginTop: 22,
     color: colors.surface,
-    fontSize: 20,
+    fontSize: 48,
+    lineHeight: 54,
     fontWeight: '800',
+    letterSpacing: -1.5,
   },
-  brandName: {
+  wordmarkDot: {
+    color: colors.mint,
+  },
+  tagline: {
+    marginTop: 6,
+    color: colors.sky,
+    fontSize: 16,
+    lineHeight: 22,
+    fontWeight: '500',
+    textAlign: 'center',
+  },
+  sheet: {
+    gap: 18,
+    paddingHorizontal: 24,
+    paddingTop: 28,
+    paddingBottom: 36,
+    borderTopLeftRadius: 32,
+    borderTopRightRadius: 32,
+    backgroundColor: colors.background,
+  },
+  sheetHeader: {
+    gap: 6,
+  },
+  sheetTitle: {
     color: colors.ink,
-    fontSize: 20,
-    fontWeight: '700',
-  },
-  googleMark: {
-    width: 44,
-    height: 44,
-    borderRadius: 14,
-    backgroundColor: '#F1F4F1',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  googleMarkText: {
-    color: '#4285F4',
-    fontSize: 23,
+    fontSize: 24,
     fontWeight: '800',
-  },
-  cardTitle: {
-    color: colors.ink,
-    fontSize: 19,
-    fontWeight: '700',
+    letterSpacing: -0.4,
   },
   bodyText: {
     color: colors.muted,
-    fontSize: 14,
-    lineHeight: 21,
+    fontSize: 15,
+    lineHeight: 22,
+  },
+  highlights: {
+    gap: 10,
+  },
+  highlight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  highlightIcon: {
+    width: 36,
+    height: 36,
+    borderRadius: 12,
+    overflow: 'hidden',
+    textAlign: 'center',
+    textAlignVertical: 'center',
+    lineHeight: 36,
+    fontSize: 18,
+    backgroundColor: colors.primarySoft,
+  },
+  highlightLabel: {
+    color: colors.ink,
+    fontSize: 15,
+    fontWeight: '600',
+  },
+  googleButton: {
+    minHeight: 56,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 12,
+    paddingHorizontal: 20,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: '#C7D2D9',
+    backgroundColor: colors.surface,
+    shadowColor: colors.navy,
+    shadowOpacity: 0.08,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 2,
+  },
+  googleButtonPressed: {
+    backgroundColor: '#F1F5F8',
+  },
+  disabled: {
+    opacity: 0.7,
+  },
+  googleIcon: {
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#EEF3F6',
+  },
+  googleIconText: {
+    color: '#4285F4',
+    fontSize: 16,
+    fontWeight: '800',
+  },
+  googleButtonText: {
+    color: colors.ink,
+    fontSize: 16,
+    fontWeight: '700',
   },
   errorText: {
-    color: colors.accent,
+    color: '#C2453A',
     fontSize: 14,
     lineHeight: 20,
     textAlign: 'center',
@@ -121,6 +304,7 @@ const styles = StyleSheet.create({
   footnote: {
     color: colors.muted,
     fontSize: 12,
+    lineHeight: 18,
     textAlign: 'center',
   },
 });

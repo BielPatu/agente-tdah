@@ -1,4 +1,4 @@
-# Ritmo — MVP visual
+# Atente — MVP visual
 
 Protótipo mobile em Expo e TypeScript para apoiar estudantes e trabalhadores com TDAH na
 organização de atividades e rotinas, com uma interface mobile-first, clara e sem pressão.
