@@ -35,3 +35,11 @@ export function rangeProblem(start: string, end: string, { allowOvernight = fals
   if (!allowOvernight && e <= s) return 'O término precisa ser depois do início.';
   return null;
 }
+
+/** Where an "end" picker starts: one hour after the start (same day), if there is one. */
+export function oneHourAfter(start: string) {
+  const minutes = toMinutes(start);
+  if (minutes === null) return undefined;
+  const end = Math.min(minutes + 60, 23 * 60 + 59);
+  return `${String(Math.floor(end / 60)).padStart(2, '0')}:${String(end % 60).padStart(2, '0')}`;
+}

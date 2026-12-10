@@ -1,12 +1,12 @@
 import Constants, { ExecutionEnvironment } from 'expo-constants';
 import { Platform } from 'react-native';
 
-import { toISODate } from './dates';
+import { addDays, toISODate } from './dates';
+import { deadlineOf, focusLines, focusSummaryText, summaryTimes } from './focus-time';
 import { isNotificationsModuleAvailable, Notifications } from './notifications-module';
 import type { Activity } from './activities';
 import type { Routine } from './routine';
 import { todayWeekday, type ClassEvent } from './schedule-model';
-import { toMinutes } from './time';
 import { buildTodayItems, formatMinutes, type TodayItem } from './today';
 
 export const isNotificationsSupported =
@@ -39,6 +39,8 @@ export type ClassEndData = {
 };
 
 type ReminderData = { type: 'reminder' | 'deadline'; itemId: string };
+/** Daily summary of free time until each deadline; a tap opens the activities. */
+export type FocusSummaryData = { type: 'focus_summary' };
 
 type PlannedNotification = {
   key: string;
@@ -46,7 +48,7 @@ type PlannedNotification = {
   title: string;
   body: string;
   categoryIdentifier?: string;
-  data: ClassEndData | ReminderData;
+  data: ClassEndData | ReminderData | FocusSummaryData;
 };
 
 /**
@@ -150,12 +152,6 @@ function atMinutes(day: Date, minutes: number) {
   return date;
 }
 
-function addDays(date: Date, days: number) {
-  const next = new Date(date);
-  next.setDate(next.getDate() + days);
-  return next;
-}
-
 /** Next day (after `from`) with a class of this subject; one week later if there's none. */
 export function nextClassDate(events: ClassEvent[], subject: string, from = new Date()) {
   const name = subject.trim().toLowerCase();
@@ -172,6 +168,9 @@ export function nextClassDate(events: ClassEvent[], subject: string, from = new 
 }
 
 function reminderBody(item: TodayItem, minutesLeft: number) {
+  if (item.kind === 'sleep') {
+    return `Em ${minutesLeft} minutos é hora de dormir (${formatMinutes(item.start)}). Acordar às ${formatMinutes(item.end)}.`;
+  }
   const time = `${formatMinutes(item.start)}–${formatMinutes(item.end)}`;
   const where = item.detail ? ` · ${item.detail}` : '';
   return `Começa em ${minutesLeft} minutos (${time})${where}`;
@@ -203,16 +202,12 @@ export function planNotifications({
 }): PlannedNotification[] {
   if (routine.muted) return [];
   const plan: PlannedNotification[] = [];
-  const todayISO = toISODate(now);
 
-  // Deadlines with a time: remind 30 and 15 minutes before.
+  // Deadlines with a time: also remind 30 and 15 minutes before.
   for (const activity of activities) {
     if (activity.completed || !activity.dueTime) continue;
-    const minutes = toMinutes(activity.dueTime);
-    if (minutes === null) continue;
-    if (activity.dueDate === todayISO && isHandledToday(`activity-${activity.id}`)) continue;
-    const [y, m, d] = activity.dueDate.split('-').map(Number);
-    const deadline = atMinutes(new Date(y, m - 1, d), minutes);
+    if (activity.dueDate === toISODate(now) && isHandledToday(`activity-${activity.id}`)) continue;
+    const deadline = deadlineOf(activity);
     for (const minutesLeft of REMINDER_OFFSETS) {
       const date = new Date(deadline.getTime() - minutesLeft * 60_000);
       if (date <= now) continue;
@@ -222,6 +217,30 @@ export function planNotifications({
         title: `⏰ ${activity.name}`,
         body: `A deadline é em ${minutesLeft} minutos (até ${activity.dueTime}).`,
         data: { type: 'deadline', itemId: activity.id },
+      });
+    }
+  }
+
+  // Deadlines: 3 times a day, how much free (focus) time is left until each one.
+  // Activities checked off or hidden today are left out of today's summaries.
+  const openActivities = activities.filter((a) => !a.completed);
+  for (let offset = 0; offset < DAYS_AHEAD && openActivities.length; offset++) {
+    const day = addDays(now, offset);
+    const pending = openActivities.filter(
+      (a) => !(offset === 0 && isHandledToday(`activity-${a.id}`)),
+    );
+    for (const minutes of summaryTimes(day, events, routine)) {
+      const date = atMinutes(day, minutes);
+      if (date <= now) continue;
+      const lines = focusLines(date, pending, events, routine);
+      if (!lines.length) continue;
+      const { title, body } = focusSummaryText(lines, date);
+      plan.push({
+        key: `focus|${toISODate(day)}|${minutes}`,
+        date,
+        title,
+        body,
+        data: { type: 'focus_summary' },
       });
     }
   }
@@ -241,7 +260,7 @@ export function planNotifications({
           plan.push({
             key: `${iso}|${item.id}|${minutesLeft}`,
             date,
-            title: item.title,
+            title: item.kind === 'sleep' ? '🌙 Hora de dormir' : item.title,
             body: reminderBody(item, minutesLeft),
             data: { type: 'reminder', itemId: item.id },
           });

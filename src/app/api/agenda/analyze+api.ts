@@ -90,6 +90,39 @@ function remember(key: string, result: AnalyzeResult) {
   cache.set(key, result);
 }
 
+// Abuse guard: the route has no login, so cap how many paid calls one client (and everyone
+// together) can make. In-memory like the cache; put a real limiter/auth in front before scaling.
+const PER_CLIENT_LIMIT = 10;
+const PER_CLIENT_WINDOW_MS = 60 * 60 * 1000;
+const DAILY_LIMIT = 300;
+type Usage = { perClient: Map<string, number[]>; day: string; dayCount: number };
+const usageHolder = globalThis as typeof globalThis & { __agendaUsage?: Usage };
+const usage: Usage = (usageHolder.__agendaUsage ??= { perClient: new Map(), day: '', dayCount: 0 });
+
+function clientId(request: Request) {
+  const forwarded = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim();
+  return forwarded || request.headers.get('x-real-ip') || 'unknown';
+}
+
+/** Records one paid call; false when this client or the whole service is over its limit. */
+function takeQuota(client: string, now = Date.now()) {
+  const today = new Date(now).toISOString().slice(0, 10);
+  if (usage.day !== today) {
+    usage.day = today;
+    usage.dayCount = 0;
+    usage.perClient.clear();
+  }
+  const recent = (usage.perClient.get(client) ?? []).filter((t) => now - t < PER_CLIENT_WINDOW_MS);
+  if (recent.length >= PER_CLIENT_LIMIT || usage.dayCount >= DAILY_LIMIT) {
+    usage.perClient.set(client, recent);
+    return false;
+  }
+  recent.push(now);
+  usage.perClient.set(client, recent);
+  usage.dayCount += 1;
+  return true;
+}
+
 function json(body: AnalyzeAgendaResponse, status = 200) {
   return Response.json(body, { status });
 }
@@ -204,6 +237,10 @@ export async function POST(request: Request) {
     return json(cached);
   }
 
+  if (!takeQuota(clientId(request))) {
+    return json({ error: 'Muitas leituras em pouco tempo. Tente de novo mais tarde.' }, 429);
+  }
+
   let geminiResponse: Response;
   try {
     geminiResponse = await fetch(GEMINI_URL, {
@@ -230,7 +267,8 @@ export async function POST(request: Request) {
   }
 
   if (!geminiResponse.ok) {
-    console.error('[analyze-agenda] Gemini error', geminiResponse.status, await geminiResponse.text());
+    // Status only: the body can echo request details.
+    console.error('[analyze-agenda] Gemini error', geminiResponse.status);
     return json({ error: 'Não conseguimos ler a imagem agora. Tente de novo em instantes.' }, 502);
   }
 

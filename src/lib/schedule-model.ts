@@ -13,6 +13,16 @@ export const WEEKDAY_LABELS: Record<Weekday, string> = {
   sun: 'Domingo',
 };
 
+export const SHORT_WEEKDAY_LABELS: Record<Weekday, string> = {
+  mon: 'Seg',
+  tue: 'Ter',
+  wed: 'Qua',
+  thu: 'Qui',
+  fri: 'Sex',
+  sat: 'Sáb',
+  sun: 'Dom',
+};
+
 /** A recurring weekly class transcribed from the student's academic agenda. */
 export type ClassEvent = {
   id: string;
@@ -56,7 +66,8 @@ export const MAX_CLASS_BREAK_MINUTES = 30;
 
 type ClassSlot = Omit<ClassEvent, 'id'>;
 
-function subjectKey(title: string) {
+/** Same subject regardless of case, accents or spacing ("Segurança" = "SEGURANCA"). */
+export function subjectKey(title: string) {
   return title
     .normalize('NFD')
     .replace(/[̀-ͯ]/g, '')

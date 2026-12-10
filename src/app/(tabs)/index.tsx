@@ -3,10 +3,10 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { AppLogo, colors, Screen } from '@/components/mvp-ui';
 import { useActivities, type Activity } from '@/lib/activities';
-import { useAuth } from '@/lib/auth';
 import { toISODate } from '@/lib/dates';
 import { compareTimes } from '@/lib/time';
 import { useDayProgress } from '@/lib/day-progress';
+import { useProfile } from '@/lib/profile';
 import { useRoutine } from '@/lib/routine';
 import { todayWeekday, useSchedule } from '@/lib/schedule';
 import {
@@ -24,6 +24,8 @@ const KIND_STYLE: Record<TodayItemKind, { label: string; color: string; soft: st
   focus: { label: 'Foco', color: '#0AA9B0', soft: colors.lavender },
   meal: { label: 'Pausa', color: '#2E9E48', soft: colors.yellow },
   nap: { label: 'Cochilo', color: '#5B6FB8', soft: '#ECEFFA' },
+  sleep: { label: 'Sono', color: '#3F4E9A', soft: '#E7EAF7' },
+  block: { label: 'Rotina', color: '#B0632A', soft: '#FBEFE3' },
 };
 
 function greeting(hour: number) {
@@ -54,7 +56,7 @@ function useNow() {
 }
 
 export default function WelcomeScreen() {
-  const { user } = useAuth();
+  const { firstName } = useProfile();
   const { events } = useSchedule();
   const { routine } = useRoutine();
   const { activities, updateActivity } = useActivities();
@@ -80,7 +82,6 @@ export default function WelcomeScreen() {
         Number(a.completed) - Number(b.completed) ||
         compareTimes(a.dueTime, b.dueTime),
     );
-  const firstName = user?.givenName ?? user?.name.split(' ')[0];
   const dateLabel = now.toLocaleDateString('pt-BR', {
     weekday: 'long',
     day: 'numeric',

@@ -6,10 +6,15 @@ export function toISODate(date = new Date()) {
   return `${y}-${m}-${d}`;
 }
 
-function addDays(date: Date, days: number) {
-  const next = new Date(date);
-  next.setDate(next.getDate() + days);
-  return next;
+/** Local midnight `days` after `date` (negative goes back). */
+export function addDays(date: Date, days: number) {
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate() + days);
+}
+
+/** "YYYY-MM-DD" → local midnight of that day. */
+export function fromISODate(iso: string) {
+  const [y, m, d] = iso.split('-').map(Number);
+  return new Date(y, m - 1, d);
 }
 
 /**

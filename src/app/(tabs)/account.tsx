@@ -12,54 +12,28 @@ import {
 
 import { DateField, TimeField } from '@/components/date-time-field';
 import { ActionButton, Card, colors, PageHeader, Screen, TextField } from '@/components/mvp-ui';
-import { formatDueInput, parseDueInput, toISODate } from '@/lib/dates';
+import { useCalendarSync } from '@/lib/calendar-sync';
+import { addDays, formatDueInput, fromISODate, parseDueInput, toISODate } from '@/lib/dates';
 import {
+  subjectKey,
   todayWeekday,
   useSchedule,
+  SHORT_WEEKDAY_LABELS,
   WEEKDAY_LABELS,
   WEEKDAYS,
   type ClassEvent,
   type Weekday,
 } from '@/lib/schedule';
-import { compareTimes, rangeProblem, toMinutes } from '@/lib/time';
-
-const SHORT_WEEKDAY: Record<Weekday, string> = {
-  mon: 'Seg',
-  tue: 'Ter',
-  wed: 'Qua',
-  thu: 'Qui',
-  fri: 'Sex',
-  sat: 'Sáb',
-  sun: 'Dom',
-};
+import { compareTimes, oneHourAfter, rangeProblem } from '@/lib/time';
 
 const DANGER = '#C2453A';
-
-/** Where the "Termina" picker starts: one hour after the start (same day), if there is one. */
-function oneHourAfter(start: string) {
-  const minutes = toMinutes(start);
-  if (minutes === null) return undefined;
-  const end = Math.min(minutes + 60, 23 * 60 + 59);
-  return `${String(Math.floor(end / 60)).padStart(2, '0')}:${String(end % 60).padStart(2, '0')}`;
-}
-
-function fromISO(iso: string) {
-  const [y, m, d] = iso.split('-').map(Number);
-  return new Date(y, m - 1, d);
-}
-
-function addDays(date: Date, days: number) {
-  const next = new Date(date);
-  next.setDate(next.getDate() + days);
-  return next;
-}
 
 function mondayOf(date: Date) {
   return addDays(new Date(date.getFullYear(), date.getMonth(), date.getDate()), -((date.getDay() + 6) % 7));
 }
 
 function eventsOn(events: ClassEvent[], iso: string) {
-  const weekday = todayWeekday(fromISO(iso));
+  const weekday = todayWeekday(fromISODate(iso));
   return events
     .filter((event) => (event.date ? event.date === iso : event.weekday === weekday))
     .sort((a, b) => compareTimes(a.start, b.start));
@@ -88,7 +62,7 @@ export default function AgendaScreen() {
     return { weekday, date, iso, count: eventsOn(events, iso).length };
   });
   const dayEvents = eventsOn(events, selected);
-  const selectedDate = fromISO(selected);
+  const selectedDate = fromISODate(selected);
   const isCurrentWeek = toISODate(weekStart) === toISODate(mondayOf(new Date()));
 
   function moveWeek(delta: number) {
@@ -138,7 +112,7 @@ export default function AgendaScreen() {
                 onPress={() => setSelected(day.iso)}
                 style={[styles.day, isSelected ? styles.daySelected : null]}>
                 <Text style={[styles.dayName, isSelected ? styles.onPrimary : null]}>
-                  {SHORT_WEEKDAY[day.weekday]}
+                  {SHORT_WEEKDAY_LABELS[day.weekday]}
                 </Text>
                 <Text
                   style={[
@@ -172,19 +146,12 @@ export default function AgendaScreen() {
             {dayEvents.length} {dayEvents.length === 1 ? 'evento' : 'eventos'}
           </Text>
         </View>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Adicionar evento"
-          onPress={() => setEditor({ event: null, defaultDate: selected })}
-          style={({ pressed }) => [styles.addButton, pressed ? styles.pressed : null]}>
-          <Text style={styles.addButtonText}>+</Text>
-        </Pressable>
       </View>
 
       {dayEvents.length === 0 ? (
         <Card style={styles.emptyCard}>
           <Text style={styles.secondaryText}>
-            Nada marcado neste dia. Toque em + para adicionar um evento.
+            Nada marcado neste dia. Use o botão + abaixo para adicionar um evento.
           </Text>
         </Card>
       ) : null}
@@ -203,7 +170,18 @@ export default function AgendaScreen() {
           Enviar um novo print substitui só as aulas lidas do print. Os eventos que você adicionou
           continuam aqui.
         </Text>
-        <ActionButton label="Enviar novo print da grade" onPress={startScheduleUpdate} />
+        <View style={styles.gradeActions}>
+          <View style={styles.gradeActionMain}>
+            <ActionButton label="Enviar novo print da grade" onPress={startScheduleUpdate} />
+          </View>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Adicionar evento"
+            onPress={() => setEditor({ event: null, defaultDate: selected })}
+            style={({ pressed }) => [styles.addButton, pressed ? styles.pressed : null]}>
+            <Text style={styles.addButtonText}>+</Text>
+          </Pressable>
+        </View>
       </Card>
 
       {editor ? (
@@ -297,7 +275,7 @@ function EventEditor({
   const [title, setTitle] = useState(event?.title ?? '');
   const [repeats, setRepeats] = useState(event ? !event.date : false);
   const [weekday, setWeekday] = useState<Weekday>(
-    event?.weekday ?? todayWeekday(fromISO(defaultDate)),
+    event?.weekday ?? todayWeekday(fromISODate(defaultDate)),
   );
   const [date, setDate] = useState(formatDueInput(event?.date ?? defaultDate));
   const [start, setStart] = useState(event?.start ?? '');
@@ -320,7 +298,7 @@ function EventEditor({
       const parsed = parseDueInput(date);
       if (!parsed) return setError('Use uma data no formato dd/mm/aaaa.');
       isoDate = parsed;
-      eventWeekday = todayWeekday(fromISO(parsed));
+      eventWeekday = todayWeekday(fromISODate(parsed));
     }
 
     setIsSaving(true);
@@ -390,7 +368,7 @@ function EventEditor({
                 {WEEKDAYS.map((day) => (
                   <Chip
                     key={day}
-                    label={SHORT_WEEKDAY[day]}
+                    label={SHORT_WEEKDAY_LABELS[day]}
                     selected={weekday === day}
                     onPress={() => setWeekday(day)}
                     compact
@@ -446,6 +424,8 @@ function EventEditor({
               disabled={isSaving}
             />
 
+            {!isNew ? <GoogleCalendarOption event={event} /> : null}
+
             {!isNew ? (
               confirmDelete ? (
                 <View style={styles.confirmBox}>
@@ -478,6 +458,89 @@ function EventEditor({
         </View>
       </KeyboardAvoidingView>
     </Modal>
+  );
+}
+
+/**
+ * Takes the whole subject (every class with this name) out of Google Calendar, or sends it
+ * again. The classes stay in Atente, with their notifications.
+ */
+function GoogleCalendarOption({ event }: { event: ClassEvent }) {
+  const { isEnabled, isSyncing, error, isSubjectSynced, setSubjectSynced } = useCalendarSync();
+  const { events } = useSchedule();
+  const [confirming, setConfirming] = useState(false);
+  const [isWorking, setIsWorking] = useState(false);
+
+  if (!isEnabled) return null;
+
+  const synced = isSubjectSynced(event.title);
+  const count = events.filter((e) => subjectKey(e.title) === subjectKey(event.title)).length;
+  const busy = isWorking || isSyncing;
+
+  async function change(next: boolean) {
+    setIsWorking(true);
+    try {
+      await setSubjectSynced(event.title, next);
+      setConfirming(false);
+    } finally {
+      setIsWorking(false);
+    }
+  }
+
+  return (
+    <View style={styles.googleBox}>
+      <Text style={styles.fieldLabel}>Google Agenda</Text>
+      {synced ? (
+        confirming ? (
+          <View style={styles.confirmBox}>
+            <Text style={styles.confirmText}>
+              Retirar “{event.title}” do Google Agenda?
+            </Text>
+            <Text style={styles.secondaryText}>
+              {count > 1 ? `As ${count} aulas dessa matéria serão apagadas` : 'Essa aula será apagada'} do
+              Google Agenda. No Atente nada muda, e os lembretes continuam.
+            </Text>
+            <View style={styles.segment}>
+              <Chip label="Cancelar" selected={false} onPress={() => setConfirming(false)} />
+              <Pressable
+                accessibilityRole="button"
+                disabled={busy}
+                onPress={() => change(false)}
+                style={[styles.chip, styles.deleteChip]}>
+                <Text style={styles.deleteChipText}>{busy ? 'Retirando…' : 'Retirar'}</Text>
+              </Pressable>
+            </View>
+          </View>
+        ) : (
+          <>
+            <Text style={styles.secondaryText}>Esta matéria é enviada para o seu Google Agenda.</Text>
+            <ActionButton
+              label="Retirar matéria do Google Agenda"
+              variant="secondary"
+              disabled={busy}
+              onPress={() => setConfirming(true)}
+            />
+          </>
+        )
+      ) : (
+        <>
+          <Text style={styles.secondaryText}>
+            Esta matéria não é enviada para o Google Agenda. Ela continua aqui no Atente.
+          </Text>
+          <ActionButton
+            label={busy ? 'Enviando…' : 'Voltar a enviar para o Google Agenda'}
+            variant="secondary"
+            disabled={busy}
+            onPress={() => change(true)}
+          />
+        </>
+      )}
+      {error ? (
+        <Text accessibilityRole="alert" style={styles.errorText}>
+          {error}
+        </Text>
+      ) : null}
+    </View>
   );
 }
 
@@ -606,10 +669,18 @@ const styles = StyleSheet.create({
     fontSize: 22,
     fontWeight: '700',
   },
+  gradeActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  gradeActionMain: {
+    flex: 1,
+  },
   addButton: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
+    width: 50,
+    height: 50,
+    borderRadius: 14,
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: colors.primary,
@@ -788,6 +859,12 @@ const styles = StyleSheet.create({
   },
   timeField: {
     flex: 1,
+  },
+  googleBox: {
+    gap: 8,
+    paddingTop: 12,
+    borderTopWidth: 1,
+    borderTopColor: colors.border,
   },
   confirmBox: {
     gap: 10,

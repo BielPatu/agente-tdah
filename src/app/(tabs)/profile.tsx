@@ -1,15 +1,20 @@
 import Constants from 'expo-constants';
 import { Image } from 'expo-image';
+import { useSQLiteContext } from 'expo-sqlite';
 import { useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { CalendarSyncCard } from '@/components/calendar-sync-card';
 import { ActionButton, Card, colors, PageHeader, Screen } from '@/components/mvp-ui';
+import { MyBoard } from '@/components/my-board';
 import { PlanCard } from '@/components/plan-card';
+import { PrivacyCard } from '@/components/privacy-card';
 import { useActivities } from '@/lib/activities';
-import { useAuth, type AuthSession, type AuthUser } from '@/lib/auth';
+import { useAuth, type AuthSession } from '@/lib/auth';
 import { useCalendarSync } from '@/lib/calendar-sync';
+import { clearPersonalData } from '@/lib/db';
 import { CALENDAR_SCOPE, grantedScopes } from '@/lib/google';
+import { MAX_NAME_LENGTH, useProfile } from '@/lib/profile';
 import { useRoutine } from '@/lib/routine';
 import { useSchedule } from '@/lib/schedule';
 
@@ -31,7 +36,8 @@ function sessionLabel(session: AuthSession) {
 
 export default function ProfileScreen() {
   const { user, session, signOut, disconnectGoogle } = useAuth();
-  const { events, resetSetup } = useSchedule();
+  const db = useSQLiteContext();
+  const { events } = useSchedule();
   const { activities } = useActivities();
   const { routine } = useRoutine();
   const { isEnabled: isCalendarSynced, disable: disableCalendarSync } = useCalendarSync();
@@ -51,9 +57,10 @@ export default function ProfileScreen() {
     setIsLeaving(true);
     setMessage('');
     try {
-      // Same as before: the class schedule belongs to the account, so it leaves with it.
-      await resetSetup();
       if (kind === 'disconnect') await disableCalendarSync();
+      // Everything personal leaves with the account (LGPD): the next person on this phone
+      // starts clean. The data providers reload from the empty database once the user changes.
+      await clearPersonalData(db);
     } catch (e) {
       console.error('[profile] failed to clear data before leaving', e);
       setMessage('Não foi possível sair agora. Tente de novo.');
@@ -67,16 +74,7 @@ export default function ProfileScreen() {
     <Screen>
       <PageHeader eyebrow="SUA CONTA" title="Perfil" subtitle="Sua conta, sua sessão e o que o Atente guarda." />
 
-      <Card style={styles.identityCard}>
-        <Avatar user={user} />
-        <View style={styles.identityText}>
-          <Text style={styles.name}>{user.name}</Text>
-          <Text style={styles.secondaryText}>{user.email}</Text>
-          <Text style={[styles.badge, user.isDemo ? styles.badgeDemo : styles.badgeGoogle]}>
-            {user.isDemo ? 'Conta de teste (sem Google)' : 'Conta Google'}
-          </Text>
-        </View>
-      </Card>
+      <IdentityCard email={user.email} isDemo={user.isDemo ?? false} />
 
       <Card>
         <Text style={styles.sectionTitle}>Sessão</Text>
@@ -118,12 +116,16 @@ export default function ProfileScreen() {
         <InfoRow label="Google Agenda" value={isCalendarSynced ? 'Sincronizando' : 'Desligada'} />
       </Card>
 
+      <MyBoard />
+
       <PlanCard />
+
+      <PrivacyCard />
 
       <Card>
         <Text style={styles.sectionTitle}>Sair</Text>
         <Text style={styles.secondaryText}>
-          Ao sair, sua grade de aulas é apagada deste aparelho. Atividades e rotina continuam aqui.
+          Ao sair, todos os seus dados (grade, atividades, rotina e histórico) são apagados deste aparelho.
         </Text>
 
         {confirm ? (
@@ -168,28 +170,166 @@ export default function ProfileScreen() {
       </Card>
 
       <Text style={styles.footnote}>
-        Atente {Constants.expoConfig?.version ?? ''} · seus dados ficam guardados neste aparelho
+        Atente {Constants.expoConfig?.version ?? ''} · seus dados ficam criptografados neste aparelho
       </Text>
     </Screen>
   );
 }
 
-function Avatar({ user }: { user: AuthUser }) {
-  const [failed, setFailed] = useState(false);
-  if (user.photo && !failed) {
+function IdentityCard({ email, isDemo }: { email: string; isDemo: boolean }) {
+  const { user } = useAuth();
+  const profile = useProfile();
+  const [isEditingName, setIsEditingName] = useState(false);
+  const [draftName, setDraftName] = useState('');
+  const [isBusy, setIsBusy] = useState(false);
+  const [message, setMessage] = useState('');
+
+  function startEditingName() {
+    setDraftName(profile.displayName);
+    setMessage('');
+    setIsEditingName(true);
+  }
+
+  async function saveName() {
+    setIsBusy(true);
+    try {
+      await profile.setDisplayName(draftName);
+      setIsEditingName(false);
+    } catch (e) {
+      console.error('[profile] failed to save name', e);
+      setMessage('Não foi possível salvar o nome. Tente de novo.');
+    } finally {
+      setIsBusy(false);
+    }
+  }
+
+  async function changePhoto() {
+    setIsBusy(true);
+    setMessage('');
+    try {
+      await profile.pickPhoto();
+    } catch (e) {
+      console.error('[profile] failed to change photo', e);
+      setMessage('Não foi possível usar essa foto. Tente outra.');
+    } finally {
+      setIsBusy(false);
+    }
+  }
+
+  async function resetPhoto() {
+    setIsBusy(true);
+    setMessage('');
+    try {
+      await profile.resetPhoto();
+    } catch (e) {
+      console.error('[profile] failed to reset photo', e);
+      setMessage('Não foi possível remover a foto. Tente de novo.');
+    } finally {
+      setIsBusy(false);
+    }
+  }
+
+  const googleName = user?.name ?? '';
+
+  return (
+    <Card>
+      <View style={styles.identityRow}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Alterar foto do perfil"
+          disabled={isBusy}
+          onPress={changePhoto}
+          style={({ pressed }) => (pressed ? styles.pressed : null)}>
+          <Avatar name={profile.displayName} photo={profile.photo} />
+          <View style={styles.avatarBadge}>
+            {isBusy && !isEditingName ? (
+              <ActivityIndicator size="small" color={colors.surface} />
+            ) : (
+              <Text style={styles.avatarBadgeText}>✎</Text>
+            )}
+          </View>
+        </Pressable>
+        <View style={styles.identityText}>
+          {isEditingName ? null : (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`Nome: ${profile.displayName}. Toque para alterar`}
+              onPress={startEditingName}>
+              <Text style={styles.name}>{profile.displayName}</Text>
+              <Text style={styles.editLink}>Alterar nome</Text>
+            </Pressable>
+          )}
+          <Text style={styles.secondaryText}>{email}</Text>
+          <Text style={[styles.badge, isDemo ? styles.badgeDemo : styles.badgeGoogle]}>
+            {isDemo ? 'Conta de teste (sem Google)' : 'Conta Google'}
+          </Text>
+        </View>
+      </View>
+
+      {isEditingName ? (
+        <View style={styles.editBox}>
+          <Text style={styles.infoLabel}>Como quer ser chamado(a)?</Text>
+          <TextInput
+            accessibilityLabel="Seu nome"
+            autoFocus
+            autoCapitalize="words"
+            maxLength={MAX_NAME_LENGTH}
+            placeholder={googleName || 'Seu nome'}
+            placeholderTextColor="#8A9AA4"
+            returnKeyType="done"
+            value={draftName}
+            onChangeText={setDraftName}
+            onSubmitEditing={saveName}
+            style={styles.nameInput}
+          />
+          <Text style={styles.hint}>
+            Aparece na saudação da tela inicial.
+            {googleName ? ` Deixe em branco para usar “${googleName}”.` : ''}
+          </Text>
+          <View style={styles.confirmActions}>
+            <View style={styles.confirmAction}>
+              <ActionButton label="Cancelar" variant="secondary" onPress={() => setIsEditingName(false)} />
+            </View>
+            <View style={styles.confirmAction}>
+              <ActionButton label={isBusy ? 'Salvando…' : 'Salvar'} disabled={isBusy} onPress={saveName} />
+            </View>
+          </View>
+        </View>
+      ) : null}
+
+      {profile.overrides.photo && !isEditingName ? (
+        <Pressable accessibilityRole="button" disabled={isBusy} onPress={resetPhoto} style={styles.inlineLink}>
+          <Text style={styles.editLink}>
+            {user?.photo ? 'Voltar para a foto do Google' : 'Remover foto'}
+          </Text>
+        </Pressable>
+      ) : null}
+
+      {message ? (
+        <Text accessibilityRole="alert" style={styles.errorText}>
+          {message}
+        </Text>
+      ) : null}
+    </Card>
+  );
+}
+
+function Avatar({ name, photo }: { name: string; photo: string | undefined }) {
+  const [failedPhoto, setFailedPhoto] = useState<string | null>(null);
+  if (photo && failedPhoto !== photo) {
     return (
       <Image
-        source={user.photo}
+        source={photo}
         style={styles.avatar}
         contentFit="cover"
-        accessibilityLabel={`Foto de ${user.name}`}
-        onError={() => setFailed(true)}
+        accessibilityLabel={`Foto de ${name}`}
+        onError={() => setFailedPhoto(photo)}
       />
     );
   }
   return (
-    <View style={[styles.avatar, styles.avatarFallback]} accessibilityLabel={`Iniciais de ${user.name}`}>
-      <Text style={styles.avatarInitials}>{initials(user.name)}</Text>
+    <View style={[styles.avatar, styles.avatarFallback]} accessibilityLabel={`Iniciais de ${name}`}>
+      <Text style={styles.avatarInitials}>{initials(name)}</Text>
     </View>
   );
 }
@@ -213,10 +353,55 @@ function Stat({ value, label }: { value: number; label: string }) {
 }
 
 const styles = StyleSheet.create({
-  identityCard: {
+  identityRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 16,
+  },
+  avatarBadge: {
+    position: 'absolute',
+    right: -2,
+    bottom: -2,
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.primary,
+    borderWidth: 2,
+    borderColor: colors.surface,
+  },
+  avatarBadgeText: {
+    color: colors.surface,
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  editLink: {
+    color: colors.primary,
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  inlineLink: {
+    alignSelf: 'flex-start',
+    paddingVertical: 4,
+  },
+  editBox: {
+    gap: 8,
+  },
+  nameInput: {
+    minHeight: 48,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: 14,
+    paddingHorizontal: 14,
+    color: colors.ink,
+    fontSize: 16,
+    backgroundColor: colors.surface,
+  },
+  hint: {
+    color: colors.muted,
+    fontSize: 13,
+    lineHeight: 18,
   },
   avatar: {
     width: 72,

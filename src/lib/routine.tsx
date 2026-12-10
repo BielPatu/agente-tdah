@@ -1,6 +1,7 @@
 import { useSQLiteContext } from 'expo-sqlite';
 import { createContext, use, useEffect, useState, type PropsWithChildren } from 'react';
 
+import { WEEKDAYS, type Weekday } from './schedule-model';
 import { compareTimes } from './time';
 
 export type TimeRange = { id: string; start: string; end: string };
@@ -22,12 +23,23 @@ export type Meal = {
   description: string;
 };
 
+/** A routine part the student names themselves (work, internship, gym…), on chosen weekdays. */
+export type RoutineBlock = TimeRange & {
+  name: string;
+  weekdays: Weekday[];
+};
+
 export type Routine = {
   sleep: SleepPeriod[];
   meals: Meal[];
   focus: TimeRange[];
+  /** Other parts of the routine, e.g. "Trabalho" Mon–Fri 09:00–18:00. */
+  blocks: RoutineBlock[];
   muted: boolean;
 };
+
+/** Ready-made names offered when adding a routine part. */
+export const BLOCK_SUGGESTIONS = ['Trabalho', 'Estágio', 'Academia', 'Curso', 'Terapia'];
 
 export const DEFAULT_ROUTINE: Routine = {
   sleep: [{ id: 'night', kind: 'night', start: '22:30', end: '07:00' }],
@@ -37,6 +49,7 @@ export const DEFAULT_ROUTINE: Routine = {
     { id: 'dinner', kind: 'dinner', name: 'Jantar', time: '19:00', description: '' },
   ],
   focus: [{ id: 'focus-1', start: '14:00', end: '16:00' }],
+  blocks: [],
   muted: false,
 };
 
@@ -50,6 +63,11 @@ export function sortMeals(meals: Meal[]) {
 
 export function sortRanges<T extends TimeRange>(ranges: T[]) {
   return [...ranges].sort((a, b) => compareTimes(a.start, b.start));
+}
+
+/** Keeps weekdays in calendar order (Mon → Sun). */
+export function sortWeekdays(days: Weekday[]) {
+  return WEEKDAYS.filter((day) => days.includes(day));
 }
 
 type LegacyRoutine = {
@@ -81,7 +99,9 @@ function normalizeRoutine(saved: Partial<Routine> | LegacyRoutine): Routine {
       ? [{ id: 'focus-1', start: saved.focus.start ?? '14:00', end: saved.focus.end ?? '16:00' }]
       : DEFAULT_ROUTINE.focus;
 
-  return { sleep, meals, focus, muted: saved.muted ?? DEFAULT_ROUTINE.muted };
+  const blocks = 'blocks' in saved && Array.isArray(saved.blocks) ? saved.blocks : [];
+
+  return { sleep, meals, focus, blocks, muted: saved.muted ?? DEFAULT_ROUTINE.muted };
 }
 
 const SETTINGS_KEY = 'routine';
@@ -94,7 +114,7 @@ type RoutineContextValue = {
 
 const RoutineContext = createContext<RoutineContextValue | null>(null);
 
-/** Daily routine (sleep, meals, focus), saved as JSON in the app_settings table. */
+/** Daily routine (sleep, meals, focus, other parts), saved as JSON in the app_settings table. */
 export function RoutineProvider({ children }: PropsWithChildren) {
   const db = useSQLiteContext();
   const [routine, setRoutine] = useState<Routine>(DEFAULT_ROUTINE);

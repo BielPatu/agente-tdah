@@ -1,7 +1,7 @@
 import type { Activity } from './activities';
 import { toISODate } from './dates';
 import type { CalendarEventBody } from './google-calendar';
-import { WEEKDAYS, type ClassEvent } from './schedule-model';
+import { subjectKey, WEEKDAYS, type ClassEvent } from './schedule-model';
 import { toMinutes } from './time';
 
 /** One app item as it should look in Google Calendar. `key` is stable across syncs. */
@@ -112,9 +112,20 @@ function activityToDesired(activity: Activity): DesiredEvent | null {
   };
 }
 
-export function desiredEvents(classes: ClassEvent[], activities: Activity[], timeZone: string) {
+/**
+ * Everything that should be in Google right now. Classes of subjects the student took out of
+ * Google (`excludedSubjects`, as `subjectKey`s) are left out, so the sync deletes them there.
+ */
+export function desiredEvents(
+  classes: ClassEvent[],
+  activities: Activity[],
+  timeZone: string,
+  excludedSubjects: ReadonlySet<string> = new Set(),
+) {
   return [
-    ...classes.map((event) => classToDesired(event, timeZone)),
+    ...classes
+      .filter((event) => !excludedSubjects.has(subjectKey(event.title)))
+      .map((event) => classToDesired(event, timeZone)),
     ...activities.map(activityToDesired),
   ].filter((item): item is DesiredEvent => item !== null);
 }

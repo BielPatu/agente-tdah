@@ -2,14 +2,18 @@ import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from 'expo-router';
 import { SQLiteProvider } from 'expo-sqlite';
 import { useColorScheme } from 'react-native';
 
+import { BehaviorTracker } from '@/components/behavior-tracker';
 import { NotificationManager } from '@/components/notification-manager';
 import { ActivitiesProvider, useActivities } from '@/lib/activities';
 import { AuthProvider, useAuth } from '@/lib/auth';
 import { CalendarSyncProvider } from '@/lib/calendar-sync';
 import { DayProgressProvider, useDayProgress } from '@/lib/day-progress';
-import { migrateDbIfNeeded } from '@/lib/db';
+import { DATABASE_NAME, initDatabase } from '@/lib/db-encryption';
+import { PrivacyProvider, usePrivacy } from '@/lib/privacy';
+import { ProfileProvider } from '@/lib/profile';
 import { RoutineProvider, useRoutine } from '@/lib/routine';
 import { ScheduleProvider, useSchedule } from '@/lib/schedule';
+import { UserDataScope } from '@/lib/user-data';
 
 function RootNavigator() {
   const { user, isRestored } = useAuth();
@@ -17,8 +21,11 @@ function RootNavigator() {
   const { isLoaded: isRoutineLoaded } = useRoutine();
   const { isLoaded: isActivitiesLoaded } = useActivities();
   const { isLoaded: isDayProgressLoaded } = useDayProgress();
+  const { isLoaded: isPrivacyLoaded, hasConsent } = usePrivacy();
   const isLoggedIn = user !== null;
-  const showSetup = isLoggedIn && (!isSetupComplete || isUpdatingSchedule);
+  const needsConsent = isLoggedIn && !hasConsent;
+  const showSetup = isLoggedIn && hasConsent && (!isSetupComplete || isUpdatingSchedule);
+  const showApp = isLoggedIn && hasConsent && !showSetup;
 
   // Wait for the Google session and saved data so login/setup don't flash for returning users.
   if (
@@ -26,7 +33,8 @@ function RootNavigator() {
     !isScheduleLoaded ||
     !isRoutineLoaded ||
     !isActivitiesLoaded ||
-    !isDayProgressLoaded
+    !isDayProgressLoaded ||
+    !isPrivacyLoaded
   ) {
     return null;
   }
@@ -38,15 +46,24 @@ function RootNavigator() {
           <Stack.Screen name="login" />
         </Stack.Protected>
 
+        <Stack.Protected guard={needsConsent}>
+          <Stack.Screen name="consent" />
+        </Stack.Protected>
+
         <Stack.Protected guard={showSetup}>
           <Stack.Screen name="setup" />
         </Stack.Protected>
 
-        <Stack.Protected guard={isLoggedIn && !showSetup}>
+        <Stack.Protected guard={showApp}>
           <Stack.Screen name="(tabs)" />
         </Stack.Protected>
+
+        {/* Always reachable: from the consent screen and from the profile. */}
+        <Stack.Screen name="privacy" options={{ headerShown: true, title: 'Política de privacidade' }} />
+        <Stack.Screen name="terms" options={{ headerShown: true, title: 'Termos de uso' }} />
       </Stack>
-      {isLoggedIn && !showSetup ? <NotificationManager /> : null}
+      {showApp ? <NotificationManager /> : null}
+      {showApp ? <BehaviorTracker /> : null}
     </>
   );
 }
@@ -56,18 +73,24 @@ export default function RootLayout() {
   return (
     <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
       <AuthProvider>
-        <SQLiteProvider databaseName="ritmo.db" onInit={migrateDbIfNeeded}>
-          <ScheduleProvider>
-            <RoutineProvider>
-              <ActivitiesProvider>
-                <CalendarSyncProvider>
-                  <DayProgressProvider>
-                    <RootNavigator />
-                  </DayProgressProvider>
-                </CalendarSyncProvider>
-              </ActivitiesProvider>
-            </RoutineProvider>
-          </ScheduleProvider>
+        <SQLiteProvider databaseName={DATABASE_NAME} onInit={initDatabase}>
+          <UserDataScope>
+            <ScheduleProvider>
+              <RoutineProvider>
+                <ActivitiesProvider>
+                  <CalendarSyncProvider>
+                    <DayProgressProvider>
+                      <PrivacyProvider>
+                        <ProfileProvider>
+                          <RootNavigator />
+                        </ProfileProvider>
+                      </PrivacyProvider>
+                    </DayProgressProvider>
+                  </CalendarSyncProvider>
+                </ActivitiesProvider>
+              </RoutineProvider>
+            </ScheduleProvider>
+          </UserDataScope>
         </SQLiteProvider>
       </AuthProvider>
     </ThemeProvider>

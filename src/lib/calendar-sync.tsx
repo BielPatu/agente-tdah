@@ -29,6 +29,7 @@ import {
   updateEvent,
 } from './google-calendar';
 import { useSchedule } from './schedule';
+import { subjectKey } from './schedule-model';
 
 const SETTINGS_KEY = 'google_calendar_sync';
 const CALENDAR_NAME = 'Atente';
@@ -43,6 +44,8 @@ type StoredSync = {
   /** App item key → event created in Google. */
   entries: Record<string, SyncedEntry>;
   lastSyncedAt?: string;
+  /** `subjectKey`s of subjects the student took out of Google; they stay in the app. */
+  excludedSubjects?: string[];
 };
 
 const EMPTY: StoredSync = { account: null, enabled: false, entries: {} };
@@ -59,6 +62,10 @@ type CalendarSyncContextValue = {
   enable: () => Promise<void>;
   disable: () => Promise<void>;
   syncNow: () => Promise<void>;
+  /** False when the student took this subject out of Google Calendar. */
+  isSubjectSynced: (title: string) => boolean;
+  /** Takes every class of the subject out of Google (or sends them again). */
+  setSubjectSynced: (title: string, synced: boolean) => Promise<void>;
 };
 
 const CalendarSyncContext = createContext<CalendarSyncContextValue | null>(null);
@@ -86,7 +93,7 @@ function errorMessage(error: unknown) {
 export function CalendarSyncProvider({ children }: PropsWithChildren) {
   const db = useSQLiteContext();
   const { user, canUseGoogle } = useAuth();
-  const { events } = useSchedule();
+  const { events, isSetupComplete } = useSchedule();
   const { activities } = useActivities();
 
   const [stored, setStored] = useState<StoredSync>(EMPTY);
@@ -157,7 +164,8 @@ export function CalendarSyncProvider({ children }: PropsWithChildren) {
       }
 
       const { events: classes, activities: tasks } = dataRef.current;
-      const desired = desiredEvents(classes, tasks, timeZone);
+      const excluded = new Set(storedRef.current.excludedSubjects ?? []);
+      const desired = desiredEvents(classes, tasks, timeZone, excluded);
       const wanted = new Set(desired.map((item) => item.key));
 
       for (const item of desired) {
@@ -226,11 +234,13 @@ export function CalendarSyncProvider({ children }: PropsWithChildren) {
     if (isEnabled) void requestSync(false);
   });
 
+  // Not before setup is done: an empty schedule would wipe the student's Google calendar
+  // (e.g. right after signing back in on a phone that was cleared at sign-out).
   useEffect(() => {
-    if (!isLoaded || !isEnabled) return;
+    if (!isLoaded || !isEnabled || !isSetupComplete) return;
     const timer = setTimeout(onDataChanged, AUTO_SYNC_DELAY_MS);
     return () => clearTimeout(timer);
-  }, [isLoaded, isEnabled, events, activities]);
+  }, [isLoaded, isEnabled, isSetupComplete, events, activities]);
 
   async function enable() {
     if (!canSync || !user) return;
@@ -252,6 +262,21 @@ export function CalendarSyncProvider({ children }: PropsWithChildren) {
     await save({ ...storedRef.current, enabled: false });
   }
 
+  function isSubjectSynced(title: string) {
+    return !(stored.excludedSubjects ?? []).includes(subjectKey(title));
+  }
+
+  async function setSubjectSynced(title: string, synced: boolean) {
+    const key = subjectKey(title);
+    const current = storedRef.current.excludedSubjects ?? [];
+    const excludedSubjects = synced
+      ? current.filter((k) => k !== key)
+      : [...new Set([...current, key])];
+    await save({ ...storedRef.current, excludedSubjects });
+    // The next sync deletes (or recreates) that subject's events in Google.
+    if (isEnabled) await requestSync(false);
+  }
+
   return (
     <CalendarSyncContext
       value={{
@@ -263,6 +288,8 @@ export function CalendarSyncProvider({ children }: PropsWithChildren) {
         enable,
         disable,
         syncNow: () => requestSync(true),
+        isSubjectSynced,
+        setSubjectSynced,
       }}>
       {children}
     </CalendarSyncContext>

@@ -31,6 +31,12 @@ type Step = 'source' | 'adjust' | 'reading' | 'review';
 /** 'device' = read on the phone (free, private). 'ai' = Gemini on our server (opt-in). */
 type ReadMethod = 'device' | 'ai';
 
+/**
+ * The AI reader needs the /api/agenda/analyze server. It runs with the dev server; standalone
+ * builds only offer it when built with EXPO_PUBLIC_AI_READER=on (and a deployed server origin).
+ */
+const isAiReaderEnabled = __DEV__ || process.env.EXPO_PUBLIC_AI_READER === 'on';
+
 const STEP_NUMBER: Record<Step, number> = { source: 1, adjust: 2, reading: 2, review: 3 };
 
 async function analyzeWithAi(image: SourceImage) {
@@ -397,7 +403,7 @@ export default function SetupScreen() {
             />
           ) : null}
           <ActionButton label="Usar outra imagem" variant="quiet" disabled={isSaving} onPress={startOver} />
-          {method === 'device' && !classes.length && readImage ? (
+          {isAiReaderEnabled && method === 'device' && !classes.length && readImage ? (
             <>
               <ActionButton
                 label="Tentar a leitura com IA"

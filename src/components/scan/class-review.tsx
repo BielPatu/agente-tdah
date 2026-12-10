@@ -12,25 +12,9 @@ import {
 
 import { TimeField } from '@/components/date-time-field';
 import { ActionButton, colors, TextField } from '@/components/mvp-ui';
-import { WEEKDAY_LABELS, WEEKDAYS, type Weekday } from '@/lib/schedule';
+import { SHORT_WEEKDAY_LABELS, WEEKDAY_LABELS, WEEKDAYS, type Weekday } from '@/lib/schedule';
 import type { DraftClass, ReviewField } from '@/lib/scanner/types';
-import { rangeProblem } from '@/lib/time';
-
-const SHORT_WEEKDAY: Record<Weekday, string> = {
-  mon: 'Seg',
-  tue: 'Ter',
-  wed: 'Qua',
-  thu: 'Qui',
-  fri: 'Sex',
-  sat: 'Sáb',
-  sun: 'Dom',
-};
-
-function oneHourAfter(start: string) {
-  const match = start.match(/^(\d{2}):(\d{2})$/);
-  if (!match) return undefined;
-  return `${String(Math.min(23, Number(match[1]) + 1)).padStart(2, '0')}:${match[2]}`;
-}
+import { oneHourAfter, rangeProblem } from '@/lib/time';
 
 export function needsReview(item: DraftClass) {
   return item.uncertain.length > 0 || item.issues.length > 0;
@@ -159,7 +143,7 @@ export function ClassReviewEditor({
                     onPress={() => setWeekday(day)}
                     style={[styles.chip, weekday === day ? styles.chipSelected : null]}>
                     <Text style={[styles.chipText, weekday === day ? styles.chipTextSelected : null]}>
-                      {SHORT_WEEKDAY[day]}
+                      {SHORT_WEEKDAY_LABELS[day]}
                     </Text>
                   </Pressable>
                 ))}

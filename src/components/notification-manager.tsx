@@ -99,7 +99,8 @@ export function NotificationManager() {
 
     const data = response.notification.request.content.data as Partial<ClassEndData> | undefined;
     if (data?.type !== 'class_end') {
-      router.navigate('/');
+      // Focus summaries are about deadlines: open the activities.
+      router.navigate((data as { type?: string } | undefined)?.type === 'focus_summary' ? '/explore' : '/');
       return;
     }
     const classEnd = data as ClassEndData;
