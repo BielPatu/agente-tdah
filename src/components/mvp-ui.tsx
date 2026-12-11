@@ -1,17 +1,21 @@
 import { Image } from 'expo-image';
-import type { PropsWithChildren } from 'react';
+import { useRef, type PropsWithChildren } from 'react';
 import {
+  KeyboardAvoidingView,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
   TextInput,
   View,
+  type ScrollViewInstance,
   type StyleProp,
   type TextInputProps,
   type ViewStyle,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+
+import { notifyInputFocused, useKeepFocusedInputVisible } from '@/components/keyboard';
 
 export const colors = {
   // Identidade visual: #0CE1E3, #C1CCD2, #72E6F6, #8CE999, #1F96D8
@@ -36,13 +40,21 @@ export const colors = {
 };
 
 export function Screen({ children }: PropsWithChildren) {
+  const scrollRef = useRef<ScrollViewInstance>(null);
+  const onScroll = useKeepFocusedInputVisible(scrollRef);
   return (
     <SafeAreaView edges={['top', 'left', 'right']} style={styles.safeArea}>
-      <ScrollView
-        keyboardShouldPersistTaps="handled"
-        contentContainerStyle={styles.content}>
-        {children}
-      </ScrollView>
+      {/* Edge-to-edge Android doesn't shrink the window for the keyboard: make room here. */}
+      <KeyboardAvoidingView behavior="padding" style={styles.fill}>
+        <ScrollView
+          ref={scrollRef}
+          onScroll={onScroll}
+          scrollEventThrottle={32}
+          keyboardShouldPersistTaps="handled"
+          contentContainerStyle={styles.content}>
+          {children}
+        </ScrollView>
+      </KeyboardAvoidingView>
     </SafeAreaView>
   );
 }
@@ -140,12 +152,19 @@ export function TextField({
         placeholderTextColor="#8A9AA4"
         style={[styles.input, props.multiline ? styles.multiline : null]}
         {...props}
+        onFocus={(event) => {
+          props.onFocus?.(event);
+          notifyInputFocused();
+        }}
       />
     </View>
   );
 }
 
 const styles = StyleSheet.create({
+  fill: {
+    flex: 1,
+  },
   safeArea: {
     flex: 1,
     backgroundColor: colors.background,

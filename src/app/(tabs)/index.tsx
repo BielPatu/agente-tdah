@@ -1,16 +1,23 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { AppLogo, colors, Screen } from '@/components/mvp-ui';
+import { SubjectLinkButtons } from '@/components/subject-link-buttons';
 import { useActivities, type Activity } from '@/lib/activities';
-import { toISODate } from '@/lib/dates';
+import { formatDeadline, toISODate } from '@/lib/dates';
+import { planFocus, suggestionsIn, type FocusSuggestion } from '@/lib/focus-plan';
+import { deadlineOf, formatFocus } from '@/lib/focus-time';
 import { compareTimes } from '@/lib/time';
-import { useDayProgress } from '@/lib/day-progress';
+import { useDayProgress, type RemovedItem } from '@/lib/day-progress';
 import { useProfile } from '@/lib/profile';
 import { useRoutine } from '@/lib/routine';
 import { todayWeekday, useSchedule } from '@/lib/schedule';
 import {
+  bedtimeOf,
   buildTodayItems,
+  findFreeGaps,
+  formatDuration,
+  type FreeGap,
   findHighlightedItem,
   formatMinutes,
   nowInMinutes,
@@ -65,9 +72,39 @@ export default function WelcomeScreen() {
 
   const nowMinutes = nowInMinutes(now);
   const todayISO = toISODate(now);
-  const items = buildTodayItems(events, routine, todayWeekday(now), todayISO).filter(
-    (item) => !progress.isDismissed(item.id),
+  // The focus plan (by priority), planned when something changes, not on every clock tick,
+  // so blocks don't slide while the student looks at them. Only the time still ahead is
+  // shared. Alta activities take the free stretches (no longer "vago"); inside the routine's
+  // focus periods, the period itself lists what to focus on.
+  const { isDismissed } = progress;
+  const focusPlan = useMemo(
+    () => planFocus({ activities, events, routine, isDismissedToday: isDismissed }),
+    [activities, events, routine, isDismissed],
   );
+  const allItems = [
+    ...buildTodayItems(events, routine, todayWeekday(now), todayISO).map((item) =>
+      item.kind === 'focus' ? withSuggestions(item, focusPlan, activities, todayISO) : item,
+    ),
+    ...freeTimePlanItems(focusPlan, activities, todayISO),
+  ].sort((a, b) => a.start - b.start || a.end - b.end);
+  const items = allItems.filter((item) => !progress.isDismissed(item.id));
+  // What was removed, listed on request; each one comes back only when restored, and is
+  // erased for good 24 h after its deadline.
+  const [showRemoved, setShowRemoved] = useState(false);
+  const removeItem = (item: TodayItem) =>
+    progress.dismiss(item.id, {
+      label: KIND_STYLE[item.kind].label,
+      title: item.title,
+      when: `${formatMinutes(item.start)} – ${formatMinutes(item.end)}`,
+      deadline: new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, item.end),
+    });
+  const removeDelivery = (activity: Activity) =>
+    progress.dismiss(activityItemId(activity), {
+      label: 'Entrega',
+      title: activity.name,
+      when: activity.dueTime ? `até ${activity.dueTime}` : 'até o fim do dia',
+      deadline: deadlineOf(activity),
+    });
   const highlighted = findHighlightedItem(
     items.filter((item) => !progress.isCompleted(item.id)),
     nowMinutes,
@@ -88,6 +125,16 @@ export default function WelcomeScreen() {
     month: 'long',
   });
   const hasAnything = items.length > 0 || dueToday.length > 0;
+  // The day's items with the free stretches between them, in time order.
+  const rows: ({ type: 'item'; item: TodayItem } | { type: 'free'; gap: FreeGap })[] = [
+    ...items.map((item) => ({ type: 'item' as const, item })),
+    ...findFreeGaps(items, bedtimeOf(routine)).map((gap) => ({ type: 'free' as const, gap })),
+  ].sort((a, b) => {
+    const startA = a.type === 'item' ? a.item.start : a.gap.start;
+    const startB = b.type === 'item' ? b.item.start : b.gap.start;
+    // An item and the gap that begins when it ends: the item comes first.
+    return startA - startB || (a.type === 'item' ? -1 : 1);
+  });
 
   return (
     <Screen>
@@ -121,7 +168,7 @@ export default function WelcomeScreen() {
               onToggleCompleted={() =>
                 updateActivity(activity.id, { completed: !activity.completed })
               }
-              onDismiss={() => progress.dismiss(activityItemId(activity))}
+              onDismiss={() => removeDelivery(activity)}
             />
           ))}
         </View>
@@ -135,33 +182,57 @@ export default function WelcomeScreen() {
             </Text>
           ) : null}
           <View>
-            {items.map((item, index) => (
-              <TimelineRow
-                key={item.id}
-                item={item}
-                isHighlighted={item.id === highlighted?.id}
-                isPast={item.end <= nowMinutes}
-                isCompleted={progress.isCompleted(item.id)}
-                isLast={index === items.length - 1}
-                label={item.id === highlighted?.id ? relativeLabel(item, nowMinutes) : undefined}
-                onToggleCompleted={() => progress.toggleCompleted(item.id)}
-                onDismiss={() => progress.dismiss(item.id)}
-              />
-            ))}
+            {rows.map((row, index) =>
+              row.type === 'free' ? (
+                <FreeRow
+                  key={`free-${row.gap.start}`}
+                  gap={row.gap}
+                  now={nowMinutes}
+                  isLast={index === rows.length - 1}
+                />
+              ) : (
+                <TimelineRow
+                  key={row.item.id}
+                  item={row.item}
+                  isHighlighted={row.item.id === highlighted?.id}
+                  isPast={row.item.end <= nowMinutes}
+                  isCompleted={progress.isCompleted(row.item.id)}
+                  isLast={index === rows.length - 1}
+                  label={
+                    row.item.id === highlighted?.id ? relativeLabel(row.item, nowMinutes) : undefined
+                  }
+                  onToggleCompleted={() => progress.toggleCompleted(row.item.id)}
+                  onDismiss={() => removeItem(row.item)}
+                />
+              ),
+            )}
           </View>
         </View>
       ) : null}
 
-      {progress.dismissedCount > 0 ? (
-        <Pressable
-          accessibilityRole="button"
-          onPress={progress.restoreDismissed}
-          style={({ pressed }) => [styles.restore, pressed ? styles.pressed : null]}>
-          <Text style={styles.restoreText}>
-            Mostrar {progress.dismissedCount}{' '}
-            {progress.dismissedCount === 1 ? 'item removido' : 'itens removidos'}
-          </Text>
-        </Pressable>
+      {progress.removed.length > 0 ? (
+        <View style={styles.removedSection}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityState={{ expanded: showRemoved }}
+            onPress={() => setShowRemoved((value) => !value)}
+            style={({ pressed }) => [styles.restore, pressed ? styles.pressed : null]}>
+            <Text style={styles.restoreText}>
+              {showRemoved ? 'Ocultar' : 'Mostrar'} {progress.removed.length}{' '}
+              {progress.removed.length === 1 ? 'item removido' : 'itens removidos'}
+            </Text>
+          </Pressable>
+          {showRemoved
+            ? progress.removed.map((entry) => (
+                <RemovedRow
+                  key={`${entry.day}|${entry.id}`}
+                  entry={entry}
+                  isToday={entry.day === todayISO}
+                  onRestore={() => progress.restore(entry)}
+                />
+              ))
+            : null}
+        </View>
       ) : null}
 
       <Text style={styles.footerNote}>Um dia de cada vez. Seu ritmo é o certo.</Text>
@@ -171,6 +242,42 @@ export default function WelcomeScreen() {
 
 function activityItemId(activity: Activity) {
   return `activity-${activity.id}`;
+}
+
+/** A removed item, shown apart from the timeline, with a button to bring it back. */
+function RemovedRow({
+  entry,
+  isToday,
+  onRestore,
+}: {
+  entry: RemovedItem;
+  isToday: boolean;
+  onRestore: () => void;
+}) {
+  const when = isToday ? entry.when : `ontem · ${entry.when}`;
+  return (
+    <View style={styles.removedRow}>
+      <View
+        style={styles.removedCopy}
+        accessible
+        accessibilityLabel={`Removido: ${entry.label}, ${entry.title}, ${when}`}>
+        <Text style={styles.removedMeta}>
+          {entry.label.toUpperCase()} · {when}
+        </Text>
+        <Text style={styles.removedTitle} numberOfLines={2}>
+          {entry.title}
+        </Text>
+      </View>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`Restaurar ${entry.title}`}
+        hitSlop={6}
+        onPress={onRestore}
+        style={({ pressed }) => [styles.restoreButton, pressed ? styles.pressed : null]}>
+        <Text style={styles.restoreButtonText}>↩ Restaurar</Text>
+      </Pressable>
+    </View>
+  );
 }
 
 function ItemActions({
@@ -218,6 +325,18 @@ function ItemActions({
   );
 }
 
+/** Baixa: the brand's light blue · Média: yellow · Alta: coral red. Muted, so they don't shout. */
+const PRIORITY_STYLE: Record<
+  Activity['priority'],
+  { strong: string; soft: string; border: string; text: string }
+> = {
+  // `text`: a deeper step of the same hue, readable as a label or as a highlighted card.
+  Baixa: { strong: '#A9E4EE', soft: '#F2FAFC', border: '#D6EEF3', text: '#2A8496' },
+  Média: { strong: '#EDD597', soft: '#FCF9EE', border: '#F1E6C4', text: '#94761C' },
+  Alta: { strong: '#F0A3A6', soft: '#FDF3F4', border: '#F5D9DB', text: '#C2454F' },
+};
+
+/** Closed: just the name (and time). Opened: priority, details and the ✓ / ✕ buttons. */
 function DueActivityCard({
   activity,
   onToggleCompleted,
@@ -227,27 +346,115 @@ function DueActivityCard({
   onToggleCompleted: () => void;
   onDismiss: () => void;
 }) {
+  const [open, setOpen] = useState(false);
+  const tone = PRIORITY_STYLE[activity.priority];
   return (
-    <View style={[styles.dueCard, activity.completed ? styles.done : null]}>
-      <View style={styles.cardBody}>
-        <View style={styles.cardContent}>
-          <Text style={[styles.kindLabel, { color: colors.accent }]}>
-            ATIVIDADE · PRIORIDADE {activity.priority.toUpperCase()}
-          </Text>
-          <Text style={[styles.itemTitle, activity.completed ? styles.strike : null]}>
-            {activity.name}
-          </Text>
-          {activity.dueTime ? (
-            <Text style={styles.deadline}>Entregar até {activity.dueTime}</Text>
-          ) : null}
-          {activity.details ? <Text style={styles.detail}>{activity.details}</Text> : null}
+    <View
+      style={[
+        styles.dueCard,
+        { backgroundColor: tone.soft, borderColor: tone.border, borderLeftColor: tone.strong },
+        activity.completed ? styles.done : null,
+      ]}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ expanded: open }}
+        accessibilityLabel={`${activity.name}, prioridade ${activity.priority.toLowerCase()}${activity.dueTime ? `, até ${activity.dueTime}` : ''}${activity.completed ? ', concluída' : ''}`}
+        accessibilityHint={open ? 'Toque para recolher' : 'Toque para ver detalhes'}
+        onPress={() => setOpen((value) => !value)}
+        style={({ pressed }) => [styles.dueHeader, pressed ? styles.pressed : null]}>
+        <Text
+          style={[styles.dueName, activity.completed ? styles.strike : null]}
+          numberOfLines={open ? undefined : 1}>
+          {activity.name}
+        </Text>
+        {activity.dueTime ? <Text style={styles.dueTime}>até {activity.dueTime}</Text> : null}
+        <Text style={styles.dueChevron}>{open ? '▴' : '▾'}</Text>
+      </Pressable>
+      {open ? (
+        <View style={styles.dueBody}>
+          <View style={styles.cardContent}>
+            <View style={[styles.priorityPill, { backgroundColor: tone.strong }]}>
+              <Text style={styles.priorityPillText}>Prioridade {activity.priority.toLowerCase()}</Text>
+            </View>
+            {activity.subject ? <Text style={styles.detail}>📘 {activity.subject}</Text> : null}
+            {activity.details ? <Text style={styles.detail}>{activity.details}</Text> : null}
+            <SubjectLinkButtons subject={activity.subject} />
+          </View>
+          <ItemActions
+            title={activity.name}
+            isCompleted={activity.completed}
+            onToggleCompleted={onToggleCompleted}
+            onDismiss={onDismiss}
+          />
         </View>
-        <ItemActions
-          title={activity.name}
-          isCompleted={activity.completed}
-          onToggleCompleted={onToggleCompleted}
-          onDismiss={onDismiss}
-        />
+      ) : null}
+    </View>
+  );
+}
+
+/** A routine focus period, described with the activities the plan suggests for it. */
+function withSuggestions(
+  item: TodayItem,
+  plan: Map<string, FocusSuggestion>,
+  activities: Activity[],
+  todayISO: string,
+): TodayItem {
+  const suggested = suggestionsIn(plan, activities, todayISO, item.start, item.end);
+  if (!suggested.length) return item;
+  return {
+    ...item,
+    detail: `Sugestão: ${suggested
+      .map(({ activity, minutes }) => `${activity.name} (${formatFocus(minutes)})`)
+      .join(' · ')}`,
+  };
+}
+
+/** The plan's free-time slots for today (Alta priority), as timeline items. */
+function freeTimePlanItems(
+  plan: Map<string, FocusSuggestion>,
+  activities: Activity[],
+  todayISO: string,
+): TodayItem[] {
+  const result: TodayItem[] = [];
+  for (const activity of activities) {
+    for (const slot of plan.get(activity.id)?.slots ?? []) {
+      if (slot.date !== todayISO || slot.inFocus) continue;
+      result.push({
+        id: `plan-${activity.id}-${slot.start}`,
+        kind: 'focus',
+        title: `🎯 ${activity.name}`,
+        detail: `Foco sugerido · prioridade ${activity.priority.toLowerCase()} · entrega ${formatDeadline(activity.dueDate, activity.dueTime).replace(/^\p{Lu}/u, (c) => c.toLowerCase())}`,
+        start: slot.start,
+        end: slot.end,
+        priority: activity.priority,
+      });
+    }
+  }
+  return result;
+}
+
+/** A stretch with nothing planned: shown quietly, so the student sees where there's room. */
+function FreeRow({ gap, now, isLast }: { gap: FreeGap; now: number; isLast: boolean }) {
+  const isNow = gap.start <= now && now < gap.end;
+  const duration = formatDuration(gap.end - gap.start);
+  return (
+    <View style={[styles.row, gap.end <= now ? styles.done : null]}>
+      <View style={styles.rail}>
+        <Text style={[styles.time, styles.freeTime]}>{formatMinutes(gap.start)}</Text>
+        <View style={[styles.dot, styles.freeDot]} />
+        {!isLast ? <View style={styles.line} /> : null}
+      </View>
+      <View
+        style={[styles.card, styles.freeCard, isNow ? styles.freeCardNow : null]}
+        accessible
+        accessibilityLabel={`${isNow ? 'Agora, ' : ''}período vago, ${formatMinutes(gap.start)} até ${formatMinutes(gap.end)}, ${duration}`}>
+        <View style={styles.cardTop}>
+          <Text style={[styles.kindLabel, styles.freeLabel]}>{isNow ? 'AGORA · VAGO' : 'VAGO'}</Text>
+          <Text style={styles.range}>
+            {formatMinutes(gap.start)} – {formatMinutes(gap.end)}
+          </Text>
+        </View>
+        <Text style={styles.freeTitle}>Período vago · {duration}</Text>
       </View>
     </View>
   );
@@ -272,7 +479,10 @@ function TimelineRow({
   onToggleCompleted: () => void;
   onDismiss: () => void;
 }) {
-  const kind = KIND_STYLE[item.kind];
+  const base = KIND_STYLE[item.kind];
+  // An activity's own block takes its priority's colors.
+  const tone = item.priority ? PRIORITY_STYLE[item.priority] : null;
+  const kind = tone ? { label: base.label, color: tone.text, soft: tone.soft } : base;
 
   return (
     <View style={[styles.row, isPast || isCompleted ? styles.done : null]}>
@@ -351,6 +561,31 @@ function TimelineRow({
 }
 
 const styles = StyleSheet.create({
+  freeTime: {
+    color: colors.muted,
+  },
+  freeDot: {
+    backgroundColor: colors.surface,
+    borderWidth: 2,
+    borderColor: colors.silver,
+  },
+  freeCard: {
+    backgroundColor: 'transparent',
+    borderWidth: 1.5,
+    borderStyle: 'dashed',
+    borderColor: colors.silver,
+  },
+  freeCardNow: {
+    borderColor: colors.primary,
+  },
+  freeLabel: {
+    color: colors.muted,
+  },
+  freeTitle: {
+    color: colors.muted,
+    fontSize: 15,
+    fontWeight: '600',
+  },
   header: {
     gap: 6,
     paddingTop: 8,
@@ -388,11 +623,51 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   dueCard: {
-    borderRadius: 16,
-    padding: 14,
-    backgroundColor: colors.accentSoft,
+    borderRadius: 14,
     borderWidth: 1,
-    borderColor: '#F6D9C8',
+    borderLeftWidth: 5,
+    overflow: 'hidden',
+  },
+  dueHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    minHeight: 48,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+  },
+  dueName: {
+    flex: 1,
+    color: colors.ink,
+    fontSize: 16,
+    fontWeight: '700',
+  },
+  dueTime: {
+    color: colors.muted,
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  dueChevron: {
+    color: colors.muted,
+    fontSize: 16,
+  },
+  dueBody: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 14,
+    paddingBottom: 12,
+  },
+  priorityPill: {
+    alignSelf: 'flex-start',
+    paddingHorizontal: 10,
+    paddingVertical: 3,
+    borderRadius: 10,
+  },
+  priorityPillText: {
+    color: colors.navy,
+    fontSize: 12,
+    fontWeight: '700',
   },
   cardBody: {
     flexDirection: 'row',
@@ -442,6 +717,46 @@ const styles = StyleSheet.create({
   },
   pressed: {
     opacity: 0.7,
+  },
+  removedSection: {
+    gap: 8,
+  },
+  removedRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    padding: 12,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderStyle: 'dashed',
+    borderColor: colors.silver,
+  },
+  removedCopy: {
+    flex: 1,
+    gap: 2,
+  },
+  removedMeta: {
+    color: colors.muted,
+    fontSize: 11,
+    fontWeight: '700',
+    letterSpacing: 0.4,
+  },
+  removedTitle: {
+    color: colors.muted,
+    fontSize: 15,
+    fontWeight: '600',
+  },
+  restoreButton: {
+    minHeight: 40,
+    justifyContent: 'center',
+    paddingHorizontal: 12,
+    borderRadius: 12,
+    backgroundColor: colors.primarySoft,
+  },
+  restoreButtonText: {
+    color: colors.primary,
+    fontSize: 14,
+    fontWeight: '700',
   },
   restore: {
     alignSelf: 'center',
@@ -545,11 +860,6 @@ const styles = StyleSheet.create({
   itemTitleHighlighted: {
     fontSize: 19,
     lineHeight: 25,
-  },
-  deadline: {
-    color: colors.ink,
-    fontSize: 13,
-    fontWeight: '700',
   },
   detail: {
     color: colors.muted,

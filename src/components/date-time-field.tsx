@@ -56,8 +56,11 @@ function PickerField({
   minimumDate,
   onPick,
   onClear,
+  hideLabel = false,
 }: {
   label: string;
+  /** Label only for screen readers (the layout around it already says what it is). */
+  hideLabel?: boolean;
   mode: Mode;
   value: Date | null;
   /** What the field shows when it has a value. */
@@ -81,7 +84,7 @@ function PickerField({
 
   return (
     <View style={styles.field}>
-      <Text style={styles.label}>{label}</Text>
+      {hideLabel ? null : <Text style={styles.label}>{label}</Text>}
       <View style={styles.row}>
         <Pressable
           accessibilityRole="button"
@@ -166,8 +169,10 @@ export function DateField({
   onChange,
   placeholder = 'Escolher data',
   minimumDate,
+  hideLabel = false,
 }: {
   label: string;
+  hideLabel?: boolean;
   value: string;
   onChange: (value: string) => void;
   placeholder?: string;
@@ -175,7 +180,13 @@ export function DateField({
 }) {
   if (Platform.OS === 'web') {
     return (
-      <TextField label={label} placeholder="dd/mm/aaaa" value={value} onChangeText={onChange} />
+      <TextField
+        label={hideLabel ? '' : label}
+        accessibilityLabel={label}
+        placeholder="dd/mm/aaaa"
+        value={value}
+        onChangeText={onChange}
+      />
     );
   }
   const date = dateFromText(value);
@@ -188,6 +199,7 @@ export function DateField({
       placeholder={placeholder}
       fallbackValue={new Date()}
       minimumDate={minimumDate}
+      hideLabel={hideLabel}
       onPick={(picked) => onChange(formatDueInput(toISODate(picked)))}
     />
   );

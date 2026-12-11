@@ -4,6 +4,9 @@ import { useColorScheme } from 'react-native';
 
 import { BehaviorTracker } from '@/components/behavior-tracker';
 import { NotificationManager } from '@/components/notification-manager';
+// Defines the background task that brings back dismissed deadline notifications. It must be
+// defined as soon as the bundle loads, also when Android starts the app only to run the task.
+import '@/lib/deadline-stickies';
 import { ActivitiesProvider, useActivities } from '@/lib/activities';
 import { AuthProvider, useAuth } from '@/lib/auth';
 import { CalendarSyncProvider } from '@/lib/calendar-sync';
@@ -13,6 +16,8 @@ import { PrivacyProvider, usePrivacy } from '@/lib/privacy';
 import { ProfileProvider } from '@/lib/profile';
 import { RoutineProvider, useRoutine } from '@/lib/routine';
 import { ScheduleProvider, useSchedule } from '@/lib/schedule';
+import { ClassroomProvider } from '@/lib/classroom';
+import { SubjectLinksProvider } from '@/lib/subject-links';
 import { UserDataScope } from '@/lib/user-data';
 
 function RootNavigator() {
@@ -82,7 +87,11 @@ export default function RootLayout() {
                     <DayProgressProvider>
                       <PrivacyProvider>
                         <ProfileProvider>
-                          <RootNavigator />
+                          <SubjectLinksProvider>
+                            <ClassroomProvider>
+                              <RootNavigator />
+                            </ClassroomProvider>
+                          </SubjectLinksProvider>
                         </ProfileProvider>
                       </PrivacyProvider>
                     </DayProgressProvider>

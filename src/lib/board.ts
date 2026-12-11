@@ -5,7 +5,7 @@ import type { Activity } from './activities';
 import type { BehaviorEvent, DayItemRecord } from './behavior';
 import { addDays, fromISODate, toISODate } from './dates';
 import { deadlineOf, sleepIntervals } from './focus-time';
-import type { Routine } from './routine';
+import { hasPart, PART_ITEM_KINDS, type Routine } from './routine';
 import { SHORT_WEEKDAY_LABELS, todayWeekday, type ClassEvent, type Weekday } from './schedule-model';
 import { buildTodayItems } from './today';
 
@@ -135,7 +135,10 @@ function sleepPerNight(routine: Routine) {
   return sleepIntervals({ ...routine, sleep: [night] }).reduce((total, [a, b]) => total + b - a, 0);
 }
 
-export function computeBoard({ items, events, activities, schedule, routine, now, periodDays }: BoardInput): Board {
+export function computeBoard({ items: allItems, events, activities, schedule, routine, now, periodDays }: BoardInput): Board {
+  // Sections the student removed from the routine leave the board, history included.
+  const removedKinds = new Set(routine.removed.flatMap((part) => PART_ITEM_KINDS[part]));
+  const items = allItems.filter((item) => !removedKinds.has(item.kind));
   const today = toISODate(now);
   const nowMinutes = now.getHours() * 60 + now.getMinutes();
   const periodStart = toISODate(addDays(now, -(periodDays - 1)));
@@ -264,7 +267,7 @@ export function computeBoard({ items, events, activities, schedule, routine, now
     if (focus.ratio.pct < 0.5) {
       insights.push({
         tone: 'warning',
-        text: `Só ${percent(focus.ratio.pct)} dos seus períodos de foco foram feitos. Blocos mais curtos, ou em outro horário, costumam funcionar melhor.`,
+        text: `${percent(focus.ratio.pct)} dos períodos de foco rolaram. Que tal testar blocos mais curtos, ou em outro horário?`,
       });
     } else if (focus.ratio.pct >= 0.8) {
       insights.push({ tone: 'good', text: `Você cumpriu ${percent(focus.ratio.pct)} dos períodos de foco. Ótima constância!` });
@@ -273,7 +276,7 @@ export function computeBoard({ items, events, activities, schedule, routine, now
   if (deliveries.postponed >= 2) {
     insights.push({
       tone: 'warning',
-      text: `Você adiou ${deliveries.postponed} prazos neste período. Dividir a entrega em etapas menores pode evitar o aperto no fim.`,
+      text: `${deliveries.postponed} prazos foram adiados neste período. Quebrar a entrega em etapas pequenas ajuda a não apertar no fim.`,
     });
   }
   if (deliveries.completed >= MIN_SAMPLES && deliveries.onTime.pct !== null) {
@@ -282,7 +285,7 @@ export function computeBoard({ items, events, activities, schedule, routine, now
         ? { tone: 'good', text: `${percent(deliveries.onTime.pct)} das suas entregas saíram no prazo.` }
         : {
             tone: 'warning',
-            text: `${deliveries.late} de ${deliveries.completed} entregas ${deliveries.late === 1 ? 'foi concluída' : 'foram concluídas'} depois do prazo.`,
+            text: `${deliveries.late} de ${deliveries.completed} entregas ${deliveries.late === 1 ? 'saiu' : 'saíram'} depois do prazo. Começar um pouquinho antes pode ajudar.`,
           },
     );
   }
@@ -301,9 +304,9 @@ export function computeBoard({ items, events, activities, schedule, routine, now
   if (week.free < 7 * 60) {
     insights.push({
       tone: 'warning',
-      text: `Sua semana tem só ${formatHours(week.free)} de tempo livre (fora foco, aulas e sono). Descanso também faz parte do plano.`,
+      text: `Sua semana está cheia: ${formatHours(week.free)} de tempo livre. Lembre que descanso também faz parte do plano.`,
     });
-  } else if (week.focus < 5 * 60 && week.free > 20 * 60) {
+  } else if (hasPart(routine, 'focus') && week.focus < 5 * 60 && week.free > 20 * 60) {
     insights.push({
       tone: 'info',
       text: `Você tem ${formatHours(week.free)} livres e só ${formatHours(week.focus)} de foco planejado na semana. Dá para reservar mais um bloco.`,

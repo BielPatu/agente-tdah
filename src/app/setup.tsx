@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 
+import { ClassroomSuggestion } from '@/components/classroom-ui';
 import { ClassReviewCard, ClassReviewEditor, needsReview } from '@/components/scan/class-review';
 import { CropEditor } from '@/components/scan/crop-editor';
 import { ActionButton, Card, colors, PageHeader, Screen } from '@/components/mvp-ui';
@@ -26,6 +27,8 @@ import {
   type SourceImage,
 } from '@/lib/scanner/device';
 import type { DraftClass } from '@/lib/scanner/types';
+import { suggestCourse, useClassroom } from '@/lib/classroom';
+import { subjectKey } from '@/lib/schedule-model';
 
 type Step = 'source' | 'adjust' | 'reading' | 'review';
 /** 'device' = read on the phone (free, private). 'ai' = Gemini on our server (opt-in). */
@@ -63,6 +66,15 @@ function toClassEvent({ uncertain: _u, issues: _i, ...event }: DraftClass): Clas
 
 export default function SetupScreen() {
   const { completeSetup, skipSetup, isUpdatingSchedule, cancelScheduleUpdate } = useSchedule();
+  const classroom = useClassroom();
+  // Classroom class chosen per subject in the review. Not chosen yet: suggested by name.
+  const [courseChoice, setCourseChoice] = useState<Record<string, string | null>>({});
+  const courseIdFor = (title: string) => {
+    const key = subjectKey(title);
+    return key in courseChoice ? courseChoice[key] : (suggestCourse(title, classroom.courses)?.id ?? null);
+  };
+  const courseName = (title: string) =>
+    classroom.courses.find((course) => course.id === courseIdFor(title))?.name;
   const [step, setStep] = useState<Step>('source');
   const [pages, setPages] = useState<SourceImage[]>([]);
   const [pageCount, setPageCount] = useState(0);
@@ -175,7 +187,8 @@ export default function SetupScreen() {
 
   // ---------- stage 7 ----------
 
-  function saveEdit(item: DraftClass) {
+  function saveEdit(item: DraftClass, courseId: string | null) {
+    setCourseChoice((current) => ({ ...current, [subjectKey(item.title)]: courseId }));
     setClasses((current) => {
       const exists = current.some((c) => c.id === item.id);
       const next = exists ? current.map((c) => (c.id === item.id ? item : c)) : [...current, item];
@@ -193,7 +206,18 @@ export default function SetupScreen() {
     setError('');
     setIsSaving(true);
     try {
+      // Each subject's Classroom class (chosen or suggested), then its coursework comes in.
+      if (classroom.connected) {
+        const titles = [...new Map(classes.map((c) => [subjectKey(c.title), c.title])).values()];
+        for (const title of titles) {
+          const courseId = courseIdFor(title);
+          if (courseId) await classroom.linkSubject(title, courseId);
+        }
+      }
       await completeSetup(sortEvents(classes.map(toClassEvent)));
+      if (classroom.connected) {
+        classroom.syncActivities().catch((e) => console.warn('[setup] classroom sync failed', e));
+      }
     } catch (e) {
       console.error('[setup] failed to save schedule', e);
       setError('Não foi possível salvar agora. Tente de novo.');
@@ -233,6 +257,8 @@ export default function SetupScreen() {
                 : 'Envie um print da sua grade de aulas. A gente lê e monta sua agenda para você revisar.'
             }
           />
+
+          <ClassroomSuggestion />
 
           <Card>
             <Text style={styles.cardTitle}>Dicas para uma boa leitura</Text>
@@ -363,7 +389,12 @@ export default function SetupScreen() {
               <Card key={day}>
                 <Text style={styles.dayTitle}>{WEEKDAY_LABELS[day]}</Text>
                 {dayClasses.map((item) => (
-                  <ClassReviewCard key={item.id} item={item} onPress={() => setEditing(item)} />
+                  <ClassReviewCard
+                    key={item.id}
+                    item={item}
+                    courseName={courseName(item.title)}
+                    onPress={() => setEditing(item)}
+                  />
                 ))}
               </Card>
             );
@@ -422,6 +453,7 @@ export default function SetupScreen() {
       {editing ? (
         <ClassReviewEditor
           item={editing === 'new' ? null : editing}
+          courseId={editing === 'new' ? null : courseIdFor(editing.title)}
           onCancel={() => setEditing(null)}
           onSave={saveEdit}
           onRemove={removeClass}

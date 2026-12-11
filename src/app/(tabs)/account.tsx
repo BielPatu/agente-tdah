@@ -1,20 +1,28 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import {
   KeyboardAvoidingView,
   Modal,
-  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
   View,
+  type ScrollViewInstance,
 } from 'react-native';
 
 import { DateField, TimeField } from '@/components/date-time-field';
 import { ActionButton, Card, colors, PageHeader, Screen, TextField } from '@/components/mvp-ui';
+import { CancelClassSheet } from '@/components/cancel-class-sheet';
+import { useKeepFocusedInputVisible } from '@/components/keyboard';
+import { ClassroomSuggestion, CoursePicker } from '@/components/classroom-ui';
+import { DisciplineList } from '@/components/discipline-list';
+import { SubjectLinkButtons } from '@/components/subject-link-buttons';
 import { useCalendarSync } from '@/lib/calendar-sync';
+import { suggestCourse, useClassroom } from '@/lib/classroom';
 import { addDays, formatDueInput, fromISODate, parseDueInput, toISODate } from '@/lib/dates';
 import {
+  findConflicts,
+  occursOn,
   subjectKey,
   todayWeekday,
   useSchedule,
@@ -24,6 +32,7 @@ import {
   type ClassEvent,
   type Weekday,
 } from '@/lib/schedule';
+import { LINK_KINDS, normalizeLink, useSubjectLinks } from '@/lib/subject-links';
 import { compareTimes, oneHourAfter, rangeProblem } from '@/lib/time';
 
 const DANGER = '#C2453A';
@@ -35,7 +44,7 @@ function mondayOf(date: Date) {
 function eventsOn(events: ClassEvent[], iso: string) {
   const weekday = todayWeekday(fromISODate(iso));
   return events
-    .filter((event) => (event.date ? event.date === iso : event.weekday === weekday))
+    .filter((event) => occursOn(event, iso, weekday))
     .sort((a, b) => compareTimes(a.start, b.start));
 }
 
@@ -55,11 +64,15 @@ export default function AgendaScreen() {
   const [weekStart, setWeekStart] = useState(() => mondayOf(new Date()));
   const [selected, setSelected] = useState(todayISO);
   const [editor, setEditor] = useState<EditorState | null>(null);
+  // Tapping a class in the day's list: call it off (editing lives in "Disciplinas").
+  const [cancelling, setCancelling] = useState<{ event: ClassEvent; date: string } | null>(null);
 
   const days = WEEKDAYS.map((weekday, index) => {
     const date = addDays(weekStart, index);
     const iso = toISODate(date);
-    return { weekday, date, iso, count: eventsOn(events, iso).length };
+    // Called-off classes still show in the day's list, but not in the dots.
+    const count = eventsOn(events, iso).filter((e) => !e.cancelledDates?.includes(iso)).length;
+    return { weekday, date, iso, count };
   });
   const dayEvents = eventsOn(events, selected);
   const selectedDate = fromISODate(selected);
@@ -82,7 +95,7 @@ export default function AgendaScreen() {
     <Screen>
       <PageHeader
         eyebrow="SUA SEMANA"
-        title="Agenda"
+        title="Agenda Acadêmica"
         subtitle="As aulas do seu print e tudo o que você quiser adicionar." />
 
       <Card style={styles.calendarCard}>
@@ -151,7 +164,7 @@ export default function AgendaScreen() {
       {dayEvents.length === 0 ? (
         <Card style={styles.emptyCard}>
           <Text style={styles.secondaryText}>
-            Nada marcado neste dia. Use o botão + abaixo para adicionar um evento.
+            Nada marcado neste dia. Use o botão “Novo evento” abaixo para adicionar um.
           </Text>
         </Card>
       ) : null}
@@ -160,29 +173,42 @@ export default function AgendaScreen() {
         <EventCard
           key={event.id}
           event={event}
-          onPress={() => setEditor({ event, defaultDate: selected })}
+          isCancelled={!!event.cancelledDates?.includes(selected)}
+          onPress={() => setCancelling({ event, date: selected })}
         />
       ))}
 
+      <DisciplineList
+        events={events}
+        onEditSlot={(event) => setEditor({ event, defaultDate: selected })}
+      />
+
       <Card>
-        <Text style={styles.sectionTitle}>Grade de aulas</Text>
+        <Text style={styles.sectionTitle}>Novo horário</Text>
         <Text style={styles.secondaryText}>
           Enviar um novo print substitui só as aulas lidas do print. Os eventos que você adicionou
           continuam aqui.
         </Text>
         <View style={styles.gradeActions}>
           <View style={styles.gradeActionMain}>
-            <ActionButton label="Enviar novo print da grade" onPress={startScheduleUpdate} />
+            <ActionButton label="Nova grade" onPress={startScheduleUpdate} />
           </View>
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="Adicionar evento"
             onPress={() => setEditor({ event: null, defaultDate: selected })}
             style={({ pressed }) => [styles.addButton, pressed ? styles.pressed : null]}>
-            <Text style={styles.addButtonText}>+</Text>
+            <Text style={styles.addButtonText}>Novo evento</Text>
           </Pressable>
         </View>
       </Card>
+
+      {cancelling ? (
+        <CancelClassSheet
+          event={events.find((e) => e.id === cancelling.event.id) ?? cancelling.event}
+          date={cancelling.date}
+          onClose={() => setCancelling(null)}
+        />
+      ) : null}
 
       {editor ? (
         <EventEditor
@@ -223,7 +249,15 @@ function NavButton({
   );
 }
 
-function EventCard({ event, onPress }: { event: ClassEvent; onPress: () => void }) {
+function EventCard({
+  event,
+  isCancelled,
+  onPress,
+}: {
+  event: ClassEvent;
+  isCancelled: boolean;
+  onPress: () => void;
+}) {
   const isManual = event.source === 'manual';
   const accent = isManual ? colors.cyan : colors.primary;
   const detail = [event.location, event.professor].filter(Boolean).join(' · ');
@@ -231,28 +265,35 @@ function EventCard({ event, onPress }: { event: ClassEvent; onPress: () => void 
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityHint="Toque para editar"
+      accessibilityLabel={`${event.title}, ${event.start} até ${event.end}${isCancelled ? ', cancelada neste dia' : ''}`}
+      accessibilityHint={isCancelled ? 'Toque para desfazer o cancelamento' : 'Toque para cancelar'}
       onPress={onPress}
-      style={({ pressed }) => [styles.eventCard, pressed ? styles.pressed : null]}>
+      style={({ pressed }) => [
+        styles.eventCard,
+        isCancelled ? styles.eventCancelled : null,
+        pressed ? styles.pressed : null,
+      ]}>
       <View style={[styles.eventStripe, { backgroundColor: accent }]} />
       <View style={styles.eventTime}>
         <Text style={styles.eventStart}>{event.start}</Text>
         <Text style={styles.eventEnd}>{event.end}</Text>
       </View>
       <View style={styles.eventBody}>
-        <Text style={styles.eventTitle}>{event.title}</Text>
+        <Text style={[styles.eventTitle, isCancelled ? styles.strike : null]}>{event.title}</Text>
+        {isCancelled ? <Text style={styles.cancelledTag}>Cancelada neste dia</Text> : null}
         {detail ? <Text style={styles.secondaryText}>{detail}</Text> : null}
         {event.notes ? <Text style={styles.eventNotes}>{event.notes}</Text> : null}
+        <SubjectLinkButtons subject={event.title} />
         <View style={styles.tags}>
           <Text style={[styles.tag, isManual ? styles.tagManual : styles.tagPrint]}>
             {isManual ? 'Adicionado por você' : 'Do print'}
           </Text>
           <Text style={[styles.tag, styles.tagNeutral]}>
-            {event.date ? 'Só neste dia' : 'Toda semana'}
+            {event.date ? 'Só neste dia' : event.everyOtherWeekFrom ? 'A cada 15 dias' : 'Toda semana'}
           </Text>
         </View>
       </View>
-      <Text style={styles.editHint}>Editar</Text>
+      <Text style={styles.editHint}>{isCancelled ? 'Desfazer' : 'Editar'}</Text>
     </Pressable>
   );
 }
@@ -272,49 +313,125 @@ function EventEditor({
   onDelete: (id: string) => Promise<void>;
 }) {
   const isNew = event === null;
+  const { events } = useSchedule();
+  const [conflicts, setConflicts] = useState<{ draft: ClassEvent; with: ClassEvent[] } | null>(null);
   const [title, setTitle] = useState(event?.title ?? '');
-  const [repeats, setRepeats] = useState(event ? !event.date : false);
+  // Classes repeat every week or every other week; only a new or one-off event can be "só uma vez".
+  const [repeats, setRepeats] = useState<Repetition>(
+    !event || event.date ? 'once' : event.everyOtherWeekFrom ? 'biweekly' : 'weekly',
+  );
+  const repetitionOptions: { value: Repetition; label: string }[] = [
+    ...(isNew || event?.date ? [{ value: 'once' as const, label: 'Só uma vez' }] : []),
+    { value: 'weekly', label: 'Toda semana' },
+    { value: 'biweekly', label: 'A cada 15 dias' },
+  ];
   const [weekday, setWeekday] = useState<Weekday>(
     event?.weekday ?? todayWeekday(fromISODate(defaultDate)),
   );
-  const [date, setDate] = useState(formatDueInput(event?.date ?? defaultDate));
+  const [date, setDate] = useState(
+    formatDueInput(
+      event?.date ??
+        (event?.everyOtherWeekFrom ? nextEveryOtherWeek(event.everyOtherWeekFrom) : defaultDate),
+    ),
+  );
   const [start, setStart] = useState(event?.start ?? '');
   const [end, setEnd] = useState(event?.end ?? '');
   const [location, setLocation] = useState(event?.location ?? '');
   const [professor, setProfessor] = useState(event?.professor ?? '');
   const [notes, setNotes] = useState(event?.notes ?? '');
+  // Saved per class name, so every weekly slot of it (and a new print) shares them.
+  const subjectLinks = useSubjectLinks();
+  const savedLinks = subjectLinks.linksFor(event?.title);
+  const [classroomLink, setClassroomLink] = useState(savedLinks.classroom ?? '');
+  // Connected to Classroom: pick the class from the list instead of pasting its link.
+  const classroom = useClassroom();
+  const [courseId, setCourseId] = useState<string | null>(
+    () => classroom.courseFor(event?.title)?.id ?? null,
+  );
+  const [courseTouched, setCourseTouched] = useState(false);
+  const chosenCourseId = courseTouched
+    ? courseId
+    : (courseId ?? (title.trim() ? (suggestCourse(title, classroom.courses)?.id ?? null) : null));
+  const [notebookLink, setNotebookLink] = useState(savedLinks.notebook ?? '');
   const [error, setError] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const scrollRef = useRef<ScrollViewInstance>(null);
+  const onScroll = useKeepFocusedInputVisible(scrollRef);
   const [isSaving, setIsSaving] = useState(false);
 
   async function submit() {
     if (!title.trim()) return setError('Dê um nome ao evento.');
     const problem = rangeProblem(start, end);
     if (problem) return setError(problem);
+    for (const [kind, text] of [
+      ['classroom', classroomLink],
+      ['notebook', notebookLink],
+    ] as const) {
+      if (normalizeLink(text, kind) === null) {
+        return setError(
+          `Não encontrei um link do ${LINK_KINDS[kind].label} no que foi colado. ${
+            kind === 'notebook'
+              ? 'Abra o caderno (no Classroom ou no NotebookLM) e copie o endereço, ou use Compartilhar → Copiar link. Ele começa com notebook.google.com, notebooklm.google.com ou classroom.google.com.'
+              : `No Classroom, abra a turma e copie o endereço (ou use Compartilhar → Copiar link). Ele começa com ${LINK_KINDS.classroom.example.split('/')[0]}.`
+          }`,
+        );
+      }
+    }
 
     let isoDate: string | undefined;
+    let everyOtherWeekFrom: string | undefined;
     let eventWeekday = weekday;
-    if (!repeats) {
+    if (repeats !== 'weekly') {
+      // One-off: that day. Every other week: that day is one of the classes; the weekday follows.
       const parsed = parseDueInput(date);
       if (!parsed) return setError('Use uma data no formato dd/mm/aaaa.');
-      isoDate = parsed;
+      if (repeats === 'once') isoDate = parsed;
+      else everyOtherWeekFrom = parsed;
       eventWeekday = todayWeekday(fromISODate(parsed));
     }
 
+    const draft: ClassEvent = {
+      id: event?.id ?? `manual-${Date.now().toString(36)}`,
+      title: title.trim(),
+      weekday: eventWeekday,
+      start: start.trim(),
+      end: end.trim(),
+      location: location.trim() || undefined,
+      professor: professor.trim() || undefined,
+      notes: notes.trim() || undefined,
+      source: event?.source ?? 'manual',
+      date: isoDate,
+      everyOtherWeekFrom,
+    };
+    const overlapping = findConflicts(draft, events);
+    if (overlapping.length > 0) {
+      setConflicts({ draft, with: overlapping });
+      return;
+    }
+    await save(draft);
+  }
+
+  async function save(draft: ClassEvent) {
+    setConflicts(null);
+    setError('');
     setIsSaving(true);
     try {
-      await onSave({
-        id: event?.id ?? `manual-${Date.now().toString(36)}`,
-        title: title.trim(),
-        weekday: eventWeekday,
-        start: start.trim(),
-        end: end.trim(),
-        location: location.trim() || undefined,
-        professor: professor.trim() || undefined,
-        notes: notes.trim() || undefined,
-        source: event?.source ?? 'manual',
-        date: isoDate,
+      // Connected: the class picked from the list gives the link; otherwise the pasted one.
+      const course = classroom.courses.find((c) => c.id === chosenCourseId);
+      await subjectLinks.setLinks(draft.title, {
+        classroom: classroom.connected
+          ? course?.alternateLink
+          : (normalizeLink(classroomLink, 'classroom') ?? undefined),
+        notebook: normalizeLink(notebookLink, 'notebook') ?? undefined,
       });
+      if (classroom.connected) {
+        const before = classroom.courseFor(draft.title)?.id ?? null;
+        await classroom.linkSubject(draft.title, chosenCourseId, { updateLink: false });
+        if (chosenCourseId && chosenCourseId !== before) {
+          classroom.syncActivities().catch((e) => console.warn('[agenda] classroom sync failed', e));
+        }
+      }
+      await onSave(draft);
     } catch (e) {
       console.error('[agenda] failed to save event', e);
       setError('Não foi possível salvar agora. Tente de novo.');
@@ -325,11 +442,14 @@ function EventEditor({
   return (
     <Modal transparent animationType="fade" visible onRequestClose={onCancel}>
       <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        behavior="padding"
         style={styles.backdrop}>
         <Pressable style={StyleSheet.absoluteFill} onPress={onCancel} accessibilityLabel="Fechar" />
         <View style={styles.sheet} accessibilityViewIsModal>
           <ScrollView
+            ref={scrollRef}
+            onScroll={onScroll}
+            scrollEventThrottle={32}
             keyboardShouldPersistTaps="handled"
             contentContainerStyle={styles.sheetContent}>
             <Text accessibilityRole="header" style={styles.sheetTitle}>
@@ -341,6 +461,8 @@ function EventEditor({
               </Text>
             ) : null}
 
+            {isNew ? <ClassroomSuggestion /> : null}
+
             <TextField
               label="Nome"
               placeholder="Ex.: Grupo de estudos"
@@ -350,10 +472,7 @@ function EventEditor({
 
             <Text style={styles.fieldLabel}>Repetição</Text>
             <View style={styles.segment}>
-              {[
-                { value: false, label: 'Só uma vez' },
-                { value: true, label: 'Toda semana' },
-              ].map((option) => (
+              {repetitionOptions.map((option) => (
                 <Chip
                   key={option.label}
                   label={option.label}
@@ -363,7 +482,7 @@ function EventEditor({
               ))}
             </View>
 
-            {repeats ? (
+            {repeats === 'weekly' ? (
               <View style={styles.weekdayChips}>
                 {WEEKDAYS.map((day) => (
                   <Chip
@@ -375,6 +494,13 @@ function EventEditor({
                   />
                 ))}
               </View>
+            ) : repeats === 'biweekly' ? (
+              <>
+                <DateField label="Próxima aula" value={date} onChange={setDate} />
+                <Text style={styles.secondaryText}>
+                  Repete no mesmo dia da semana, a cada 15 dias a partir desta data.
+                </Text>
+              </>
             ) : (
               <DateField label="Data" value={date} onChange={setDate} />
             )}
@@ -410,6 +536,40 @@ function EventEditor({
               value={notes}
               onChangeText={setNotes}
               multiline
+            />
+
+            <Text style={styles.fieldLabel}>Links da turma (opcional)</Text>
+            <Text style={styles.secondaryText}>
+              Cole o endereço da turma no Classroom e do caderno da turma (do Classroom ou do NotebookLM). Eles valem para
+              todos os horários de “{title.trim() || 'esta disciplina'}”.
+            </Text>
+            {classroom.connected ? (
+              <CoursePicker
+                value={chosenCourseId}
+                onChange={(id) => {
+                  setCourseTouched(true);
+                  setCourseId(id);
+                }}
+              />
+            ) : (
+              <TextField
+                label="Google Classroom"
+                placeholder={LINK_KINDS.classroom.example}
+                value={classroomLink}
+                onChangeText={setClassroomLink}
+                autoCapitalize="none"
+                autoCorrect={false}
+                keyboardType="url"
+              />
+            )}
+            <TextField
+              label="Caderno da turma"
+              placeholder={LINK_KINDS.notebook.example}
+              value={notebookLink}
+              onChangeText={setNotebookLink}
+              autoCapitalize="none"
+              autoCorrect={false}
+              keyboardType="url"
             />
 
             {error ? (
@@ -456,8 +616,77 @@ function EventEditor({
             <ActionButton label="Cancelar" variant="quiet" onPress={onCancel} />
           </ScrollView>
         </View>
+
+        {conflicts ? (
+          <ConflictPopup
+            conflicts={conflicts.with}
+            repeats={
+              conflicts.draft.date ? null : conflicts.draft.everyOtherWeekFrom ? 'A cada 15 dias' : 'Toda semana'
+            }
+            onBack={() => setConflicts(null)}
+            onSaveAnyway={() => save(conflicts.draft)}
+          />
+        ) : null}
       </KeyboardAvoidingView>
     </Modal>
+  );
+}
+
+type Repetition = 'once' | 'weekly' | 'biweekly';
+
+/** The next day (today on) of an every-other-week class, from any day it happens. */
+function nextEveryOtherWeek(anchor: string) {
+  const today = toISODate();
+  let day = fromISODate(anchor);
+  while (toISODate(day) < today) day = addDays(day, 14);
+  while (toISODate(addDays(day, -14)) >= today) day = addDays(day, -14);
+  return toISODate(day);
+}
+
+function describeWhen(event: ClassEvent) {
+  const day = event.date
+    ? fromISODate(event.date).toLocaleDateString('pt-BR', { weekday: 'short', day: 'numeric', month: 'short' })
+    : `${event.everyOtherWeekFrom ? 'a cada 15 dias,' : 'toda'} ${WEEKDAY_LABELS[event.weekday].toLowerCase()}`;
+  return `${day} · ${event.start}–${event.end}`;
+}
+
+/** Shown over the editor when the new time overlaps events already in the agenda. */
+function ConflictPopup({
+  conflicts,
+  repeats,
+  onBack,
+  onSaveAnyway,
+}: {
+  conflicts: ClassEvent[];
+  /** "Toda semana" / "A cada 15 dias"; null for a one-off event. */
+  repeats: string | null;
+  onBack: () => void;
+  onSaveAnyway: () => void;
+}) {
+  return (
+    <View style={styles.popupLayer}>
+      <Pressable style={StyleSheet.absoluteFill} onPress={onBack} accessibilityLabel="Voltar" />
+      <View style={styles.popup} accessibilityViewIsModal accessibilityLiveRegion="assertive">
+        <Text accessibilityRole="header" style={styles.sheetTitle}>
+          Conflito de horário
+        </Text>
+        <Text style={styles.secondaryText}>
+          {repeats ? `${repeats}, este horário` : 'Este horário'} coincide com{' '}
+          {conflicts.length === 1 ? 'um evento que já está' : `${conflicts.length} eventos que já estão`} na
+          sua agenda:
+        </Text>
+        <View style={styles.conflictList}>
+          {conflicts.map((other) => (
+            <View key={other.id} style={styles.conflictItem}>
+              <Text style={styles.conflictTitle}>{other.title}</Text>
+              <Text style={styles.secondaryText}>{describeWhen(other)}</Text>
+            </View>
+          ))}
+        </View>
+        <ActionButton label="Voltar e ajustar" onPress={onBack} />
+        <ActionButton label="Salvar mesmo assim" variant="secondary" onPress={onSaveAnyway} />
+      </View>
+    </View>
   );
 }
 
@@ -678,8 +907,8 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   addButton: {
-    width: 50,
-    height: 50,
+    minHeight: 50,
+    paddingHorizontal: 16,
     borderRadius: 14,
     alignItems: 'center',
     justifyContent: 'center',
@@ -687,8 +916,7 @@ const styles = StyleSheet.create({
   },
   addButtonText: {
     color: colors.surface,
-    fontSize: 28,
-    lineHeight: 30,
+    fontSize: 16,
     fontWeight: '700',
   },
   pressed: {
@@ -696,6 +924,17 @@ const styles = StyleSheet.create({
   },
   emptyCard: {
     alignItems: 'center',
+  },
+  eventCancelled: {
+    opacity: 0.6,
+  },
+  strike: {
+    textDecorationLine: 'line-through',
+  },
+  cancelledTag: {
+    color: DANGER,
+    fontSize: 12,
+    fontWeight: '700',
   },
   eventCard: {
     flexDirection: 'row',
@@ -786,6 +1025,41 @@ const styles = StyleSheet.create({
   errorText: {
     color: DANGER,
     fontSize: 14,
+  },
+  popupLayer: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    justifyContent: 'center',
+    padding: 28,
+    backgroundColor: 'rgba(15, 46, 64, 0.35)',
+  },
+  popup: {
+    width: '100%',
+    maxWidth: 420,
+    alignSelf: 'center',
+    gap: 12,
+    padding: 20,
+    borderRadius: 20,
+    backgroundColor: colors.surface,
+    borderTopWidth: 4,
+    borderTopColor: DANGER,
+  },
+  conflictList: {
+    gap: 8,
+  },
+  conflictItem: {
+    gap: 2,
+    padding: 10,
+    borderRadius: 12,
+    backgroundColor: '#FBEAE8',
+  },
+  conflictTitle: {
+    color: colors.ink,
+    fontSize: 15,
+    fontWeight: '700',
   },
   backdrop: {
     flex: 1,

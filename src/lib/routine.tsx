@@ -29,14 +29,49 @@ export type RoutineBlock = TimeRange & {
   weekdays: Weekday[];
 };
 
+/** The sections of the routine; each comes by default and can be removed as a whole. */
+export type RoutinePart = 'sleep' | 'meals' | 'focus' | 'blocks';
+
 export type Routine = {
   sleep: SleepPeriod[];
   meals: Meal[];
   focus: TimeRange[];
   /** Other parts of the routine, e.g. "Trabalho" Mon–Fri 09:00–18:00. */
   blocks: RoutineBlock[];
+  /** Sections the student removed: hidden in Rotina, Hoje, reminders and the board. */
+  removed: RoutinePart[];
   muted: boolean;
 };
+
+/** Which "Hoje" item kinds belong to each section (for the board history). */
+export const PART_ITEM_KINDS: Record<RoutinePart, string[]> = {
+  sleep: ['sleep', 'nap'],
+  meals: ['meal'],
+  focus: ['focus'],
+  blocks: ['block'],
+};
+
+export function hasPart(routine: Routine, part: RoutinePart) {
+  return !routine.removed.includes(part);
+}
+
+/** Takes a whole section out: its items go away and it stays out until restored. */
+export function removePart(routine: Routine, part: RoutinePart): Routine {
+  return {
+    ...routine,
+    [part]: [],
+    removed: routine.removed.includes(part) ? routine.removed : [...routine.removed, part],
+  };
+}
+
+/** Brings a section back with its default items. */
+export function restorePart(routine: Routine, part: RoutinePart): Routine {
+  return {
+    ...routine,
+    [part]: DEFAULT_ROUTINE[part],
+    removed: routine.removed.filter((p) => p !== part),
+  };
+}
 
 /** Ready-made names offered when adding a routine part. */
 export const BLOCK_SUGGESTIONS = ['Trabalho', 'Estágio', 'Academia', 'Curso', 'Terapia'];
@@ -44,14 +79,49 @@ export const BLOCK_SUGGESTIONS = ['Trabalho', 'Estágio', 'Academia', 'Curso', '
 export const DEFAULT_ROUTINE: Routine = {
   sleep: [{ id: 'night', kind: 'night', start: '22:30', end: '07:00' }],
   meals: [
-    { id: 'breakfast', kind: 'breakfast', name: 'Café da manhã', time: '07:30', description: '' },
-    { id: 'lunch', kind: 'lunch', name: 'Almoço', time: '12:00', description: '' },
-    { id: 'dinner', kind: 'dinner', name: 'Jantar', time: '19:00', description: '' },
+    {
+      id: 'breakfast',
+      kind: 'breakfast',
+      name: 'Acorda, vida ☀️',
+      time: '07:00',
+      description: 'Levanta, toma um banhozinho, se alimente!',
+    },
+    {
+      id: 'lunch',
+      kind: 'lunch',
+      name: 'Almoço 😛',
+      time: '12:00',
+      description: 'Não se esqueça de se alimentar!',
+    },
+    {
+      id: 'dinner',
+      kind: 'dinner',
+      name: 'Hora de Jantar 😍',
+      time: '18:00',
+      description: 'Não se esqueça de se alimentar!',
+    },
   ],
   focus: [{ id: 'focus-1', start: '14:00', end: '16:00' }],
   blocks: [],
+  removed: [],
   muted: false,
 };
+
+/** Defaults of earlier versions: a meal still exactly like this was never touched by the student. */
+const OLD_DEFAULT_MEALS: Record<string, { name: string; time: string }> = {
+  breakfast: { name: 'Café da manhã', time: '07:30' },
+  lunch: { name: 'Almoço', time: '12:00' },
+  dinner: { name: 'Jantar', time: '19:00' },
+};
+
+/** Untouched old default meals get the current default title, time and description. */
+function upgradeDefaultMeal(meal: Meal): Meal {
+  const old = OLD_DEFAULT_MEALS[meal.kind];
+  const current = DEFAULT_ROUTINE.meals.find((m) => m.kind === meal.kind);
+  if (!old || !current) return meal;
+  const untouched = meal.name === old.name && meal.time === old.time && !meal.description;
+  return untouched ? { ...current, id: meal.id } : meal;
+}
 
 export function newId(prefix: string) {
   return `${prefix}-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
@@ -82,10 +152,10 @@ function normalizeRoutine(saved: Partial<Routine> | LegacyRoutine): Routine {
   const sleep = Array.isArray(saved.sleep)
     ? saved.sleep
     : [{ ...DEFAULT_ROUTINE.sleep[0], ...(saved.sleep as LegacyRoutine['sleep']) }];
-  if (!sleep.some((period) => period.kind === 'night')) sleep.unshift(DEFAULT_ROUTINE.sleep[0]);
+  // The main sleep may have been removed on purpose: only the old single-period shape always had one.
 
   const meals = Array.isArray(saved.meals)
-    ? saved.meals.map((meal) => ({ ...meal, description: meal.description ?? '' }))
+    ? saved.meals.map((meal) => upgradeDefaultMeal({ ...meal, description: meal.description ?? '' }))
     : DEFAULT_ROUTINE.meals.map((meal) => ({
         ...meal,
         time:
@@ -101,7 +171,10 @@ function normalizeRoutine(saved: Partial<Routine> | LegacyRoutine): Routine {
 
   const blocks = 'blocks' in saved && Array.isArray(saved.blocks) ? saved.blocks : [];
 
-  return { sleep, meals, focus, blocks, muted: saved.muted ?? DEFAULT_ROUTINE.muted };
+  const removed = 'removed' in saved && Array.isArray(saved.removed) ? saved.removed : [];
+  // A removed section has no items, whatever was saved.
+  const routine: Routine = { sleep, meals, focus, blocks, removed: [], muted: saved.muted ?? DEFAULT_ROUTINE.muted };
+  return removed.reduce(removePart, routine);
 }
 
 const SETTINGS_KEY = 'routine';

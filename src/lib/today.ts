@@ -1,6 +1,7 @@
+import type { Priority } from './activities';
 import type { Routine } from './routine';
 import { toMinutes } from './time';
-import type { ClassEvent, Weekday } from './schedule-model';
+import { occursOn, type ClassEvent, type Weekday } from './schedule-model';
 
 export type TodayItemKind = 'class' | 'event' | 'focus' | 'meal' | 'nap' | 'sleep' | 'block';
 
@@ -16,6 +17,8 @@ export type TodayItem = {
   start: number;
   /** minutes since midnight */
   end: number;
+  /** An activity's own block (focus suggestion): shown in its priority's colors. */
+  priority?: Priority;
 };
 
 const MEAL_MINUTES = 30;
@@ -52,8 +55,11 @@ export function buildTodayItems(
   const items: TodayItem[] = [];
 
   for (const event of events) {
-    const happensToday = event.date ? event.date === date : event.weekday === weekday;
-    if (!happensToday) continue;
+    const happensToday = date
+      ? occursOn(event, date, weekday)
+      : !event.date && event.weekday === weekday;
+    // Called off on this day (Agenda → cancelar aula).
+    if (!happensToday || (date && event.cancelledDates?.includes(date))) continue;
     const start = toMinutes(event.start);
     const end = toMinutes(event.end);
     if (start === null || end === null) continue;
@@ -130,6 +136,41 @@ export function buildTodayItems(
   }
 
   return items.sort((a, b) => a.start - b.start || a.end - b.end);
+}
+
+/** Free gaps shorter than this aren't worth showing (walking between rooms, a quick break). */
+export const MIN_FREE_MINUTES = 15;
+
+export type FreeGap = { start: number; end: number };
+
+/**
+ * Empty stretches of the day between the items (sorted by start), from waking up to bedtime.
+ * Overlapping items count as one busy block. `bedtime` (minutes since midnight) closes the
+ * day; without it, nothing is shown after the last item.
+ */
+export function findFreeGaps(items: TodayItem[], bedtime?: number | null): FreeGap[] {
+  const gaps: FreeGap[] = [];
+  let busyUntil: number | null = null;
+  for (const item of items) {
+    if (busyUntil !== null && item.start - busyUntil >= MIN_FREE_MINUTES) {
+      gaps.push({ start: busyUntil, end: item.start });
+    }
+    busyUntil = busyUntil === null ? item.end : Math.max(busyUntil, item.end);
+  }
+  if (busyUntil !== null && bedtime != null && bedtime - busyUntil >= MIN_FREE_MINUTES) {
+    gaps.push({ start: busyUntil, end: bedtime });
+  }
+  return gaps;
+}
+
+/** Tonight's bedtime from the routine's main sleep, when it starts in the evening. */
+export function bedtimeOf(routine: Routine): number | null {
+  const night = routine.sleep.find((period) => period.kind === 'night');
+  if (!night) return null;
+  const start = toMinutes(night.start);
+  const end = toMinutes(night.end);
+  // 22:30 → 07:00 crosses midnight: bedtime is 22:30. A 01:00 → 08:00 night starts tomorrow.
+  return start !== null && end !== null && start > end ? start : null;
 }
 
 /**

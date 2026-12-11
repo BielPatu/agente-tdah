@@ -1,3 +1,4 @@
+import { fromISODate, toISODate } from './dates';
 import { compareTimes, toMinutes } from './time';
 
 export const WEEKDAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] as const;
@@ -39,7 +40,33 @@ export type ClassEvent = {
   source?: 'print' | 'manual';
   /** "YYYY-MM-DD" for a one-off event; undefined for a class that repeats every week. */
   date?: string;
+  /**
+   * Days this event was called off ("YYYY-MM-DD"). Kept apart from the event row (see
+   * schedule.tsx) and merged in when loaded; a cancelled day has no class.
+   */
+  cancelledDates?: string[];
+  /**
+   * Every other week instead of every week: "YYYY-MM-DD" of one day it takes place; it then
+   * happens 14, 28… days before and after. Kept apart from the event row, like cancellations.
+   */
+  everyOtherWeekFrom?: string;
 };
+
+const WEEK_MS = 7 * 86_400_000;
+
+/**
+ * Whether the event is scheduled on that day: its date (one-off), its weekday (weekly) or
+ * every other week from its reference day. Cancelled days are checked separately.
+ */
+export function occursOn(event: ClassEvent, iso: string, weekday: Weekday = todayWeekday(fromISODate(iso))) {
+  if (event.date) return event.date === iso;
+  if (event.weekday !== weekday) return false;
+  if (!event.everyOtherWeekFrom) return true;
+  const weeks = Math.round(
+    (fromISODate(iso).getTime() - fromISODate(event.everyOtherWeekFrom).getTime()) / WEEK_MS,
+  );
+  return Math.abs(weeks) % 2 === 0;
+}
 
 /** Response contract of POST /api/agenda/analyze. */
 export type AnalyzeAgendaResponse =
@@ -55,6 +82,39 @@ export function sortEvents<T extends ClassEvent>(events: T[]): T[] {
   return [...events].sort(
     (a, b) =>
       WEEKDAYS.indexOf(a.weekday) - WEEKDAYS.indexOf(b.weekday) || compareTimes(a.start, b.start),
+  );
+}
+
+/** True when the two events can fall on the same calendar day. */
+function shareADay(a: ClassEvent, b: ClassEvent, today: string) {
+  if (a.date && b.date) return a.date === b.date;
+  if (a.date) return a.weekday === b.weekday;
+  // `a` repeats weekly: a one-off `b` only matters if it hasn't happened yet.
+  if (b.date) return b.date >= today && a.weekday === b.weekday;
+  return a.weekday === b.weekday;
+}
+
+/**
+ * Events whose time overlaps `candidate` on a day they share (same date, or same weekday for
+ * events that repeat). Touching edges (10:00–11:00 and 11:00–12:00) are not a conflict.
+ */
+export function findConflicts(
+  candidate: ClassEvent,
+  events: ClassEvent[],
+  today: string = toISODate(),
+): ClassEvent[] {
+  const start = toMinutes(candidate.start);
+  const end = toMinutes(candidate.end);
+  if (start === null || end === null) return [];
+  const day = candidate.date ? { ...candidate, weekday: todayWeekday(fromISODate(candidate.date)) } : candidate;
+  return sortEvents(
+    events.filter((other) => {
+      if (other.id === candidate.id || !shareADay(day, other, today)) return false;
+      const otherStart = toMinutes(other.start);
+      const otherEnd = toMinutes(other.end);
+      if (otherStart === null || otherEnd === null) return false;
+      return start < otherEnd && otherStart < end;
+    }),
   );
 }
 

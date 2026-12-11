@@ -8,6 +8,7 @@ import { useDayProgress } from '@/lib/day-progress';
 import { Notifications } from '@/lib/notifications-module';
 import {
   ACTION_NO_ACTIVITY,
+  clearAllNotifications,
   configureNotifications,
   ensureNotificationPermission,
   getExactAlarmStatus,
@@ -17,6 +18,7 @@ import {
   schedulePlan,
   type ClassEndData,
 } from '@/lib/notifications';
+import { clearDeadlineStickies, syncDeadlineStickies } from '@/lib/deadline-stickies';
 import { useRoutine } from '@/lib/routine';
 import { useSchedule } from '@/lib/schedule';
 
@@ -91,6 +93,25 @@ export function NotificationManager() {
     return () => clearTimeout(timer);
   }, [isAllowed, exactAlarms, events, routine, activities, progress, foregroundCount]);
 
+  // Unmounts when the student signs out or erases the data: take everything down with them.
+  useEffect(
+    () => () => {
+      lastPlanKey.current = '';
+      Promise.all([clearAllNotifications(), clearDeadlineStickies()]).catch((error) =>
+        console.error('[notifications] failed to clear on sign-out', error),
+      );
+    },
+    [],
+  );
+
+  // Activities in their last 24 h keep a notification that can't be swiped away (Android).
+  useEffect(() => {
+    if (!isAllowed) return;
+    syncDeadlineStickies(activities, routine.muted).catch((error) =>
+      console.error('[notifications] failed to update fixed deadline notifications', error),
+    );
+  }, [isAllowed, activities, routine.muted, foregroundCount]);
+
   const handleResponse = useEffectEvent(async (response: NotificationResponse) => {
     const responseId = `${response.notification.request.identifier}|${response.actionIdentifier}`;
     if (handledResponses.current.has(responseId)) return;
@@ -99,8 +120,9 @@ export function NotificationManager() {
 
     const data = response.notification.request.content.data as Partial<ClassEndData> | undefined;
     if (data?.type !== 'class_end') {
-      // Focus summaries are about deadlines: open the activities.
-      router.navigate((data as { type?: string } | undefined)?.type === 'focus_summary' ? '/explore' : '/');
+      // Activity lists and countdowns are about deadlines: open the activities.
+      const type = (data as { type?: string } | undefined)?.type;
+      router.navigate(type === 'activities_digest' || type === 'activity_countdown' ? '/explore' : '/');
       return;
     }
     const classEnd = data as ClassEndData;

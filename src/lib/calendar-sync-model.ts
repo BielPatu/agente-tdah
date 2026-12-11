@@ -69,14 +69,17 @@ function classToDesired(event: ClassEvent, timeZone: string): DesiredEvent | nul
     key: classKey(event.id),
     weekly: !event.date,
     build: (anchor) => {
-      const day = event.date ?? addDaysISO(anchor, WEEKDAYS.indexOf(event.weekday));
+      // Every other week: start on a day it really happens, so Google keeps the same weeks.
+      const day = event.date ?? event.everyOtherWeekFrom ?? addDaysISO(anchor, WEEKDAYS.indexOf(event.weekday));
       return {
         summary: event.title,
         description,
         location: event.location,
         start: { dateTime: `${day}T${hhmm(event.start)}:00`, timeZone },
         end: { dateTime: `${day}T${hhmm(event.end)}:00`, timeZone },
-        recurrence: event.date ? undefined : ['RRULE:FREQ=WEEKLY'],
+        recurrence: event.date
+          ? undefined
+          : [event.everyOtherWeekFrom ? 'RRULE:FREQ=WEEKLY;INTERVAL=2' : 'RRULE:FREQ=WEEKLY'],
         // Atente already sends its own reminders; Google's would be duplicates.
         reminders: NO_REMINDERS,
       };

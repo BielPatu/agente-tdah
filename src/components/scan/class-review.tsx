@@ -1,16 +1,18 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import {
   KeyboardAvoidingView,
   Modal,
-  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
   View,
+  type ScrollViewInstance,
 } from 'react-native';
 
+import { CoursePicker } from '@/components/classroom-ui';
 import { TimeField } from '@/components/date-time-field';
+import { useKeepFocusedInputVisible } from '@/components/keyboard';
 import { ActionButton, colors, TextField } from '@/components/mvp-ui';
 import { SHORT_WEEKDAY_LABELS, WEEKDAY_LABELS, WEEKDAYS, type Weekday } from '@/lib/schedule';
 import type { DraftClass, ReviewField } from '@/lib/scanner/types';
@@ -21,7 +23,16 @@ export function needsReview(item: DraftClass) {
 }
 
 /** One class in the review list. Fields the reader isn't sure about are highlighted. */
-export function ClassReviewCard({ item, onPress }: { item: DraftClass; onPress: () => void }) {
+export function ClassReviewCard({
+  item,
+  courseName,
+  onPress,
+}: {
+  item: DraftClass;
+  /** The Google Classroom class linked to this subject, if any. */
+  courseName?: string;
+  onPress: () => void;
+}) {
   const flagged = (field: ReviewField) => item.uncertain.includes(field);
   const details = (
     [
@@ -53,6 +64,7 @@ export function ClassReviewCard({ item, onPress }: { item: DraftClass; onPress: 
           </Text>
         ) : null}
         {item.notes ? <Text style={styles.details}>{item.notes}</Text> : null}
+        {courseName ? <Text style={styles.course}>🏫 {courseName}</Text> : null}
         {flagged('weekday') ? <Text style={styles.issue}>Confira o dia da semana.</Text> : null}
         {item.issues.map((issue) => (
           <Text key={issue} style={styles.issue}>
@@ -68,15 +80,21 @@ export function ClassReviewCard({ item, onPress }: { item: DraftClass; onPress: 
 /** Edit, confirm or remove a class read from the print (or add one the reader missed). */
 export function ClassReviewEditor({
   item,
+  courseId: initialCourseId = null,
   onCancel,
   onSave,
   onRemove,
 }: {
   item: DraftClass | null;
+  /** Google Classroom class linked to this subject (suggested by name when not chosen yet). */
+  courseId?: string | null;
   onCancel: () => void;
-  onSave: (item: DraftClass) => void;
+  onSave: (item: DraftClass, courseId: string | null) => void;
   onRemove: (id: string) => void;
 }) {
+  const [courseId, setCourseId] = useState<string | null>(initialCourseId);
+  const scrollRef = useRef<ScrollViewInstance>(null);
+  const onScroll = useKeepFocusedInputVisible(scrollRef);
   const isNew = item === null;
   const [title, setTitle] = useState(item?.title ?? '');
   const [weekday, setWeekday] = useState<Weekday>(item?.weekday ?? 'mon');
@@ -91,7 +109,8 @@ export function ClassReviewEditor({
     if (!title.trim()) return setError('Dê um nome à aula.');
     const problem = rangeProblem(start, end);
     if (problem) return setError(problem);
-    onSave({
+    onSave(
+      {
       id: item?.id ?? `manual-${Date.now().toString(36)}`,
       title: title.trim(),
       weekday,
@@ -104,17 +123,24 @@ export function ClassReviewEditor({
       // Saved by the student = confirmed.
       uncertain: [],
       issues: [],
-    });
+      },
+      courseId,
+    );
   }
 
   return (
     <Modal transparent animationType="fade" visible onRequestClose={onCancel}>
       <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        behavior="padding"
         style={styles.backdrop}>
         <Pressable style={StyleSheet.absoluteFill} onPress={onCancel} accessibilityLabel="Fechar" />
         <View style={styles.sheet} accessibilityViewIsModal>
-          <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.sheetContent}>
+          <ScrollView
+            ref={scrollRef}
+            onScroll={onScroll}
+            scrollEventThrottle={32}
+            keyboardShouldPersistTaps="handled"
+            contentContainerStyle={styles.sheetContent}>
             <Text accessibilityRole="header" style={styles.sheetTitle}>
               {isNew ? 'Adicionar aula' : 'Conferir aula'}
             </Text>
@@ -172,6 +198,8 @@ export function ClassReviewEditor({
               <TextField label="Professor(a) (opcional)" value={professor} onChangeText={setProfessor} />
             </View>
 
+            <CoursePicker value={courseId} onChange={setCourseId} />
+
             {error ? (
               <Text accessibilityRole="alert" style={styles.errorText}>
                 {error}
@@ -194,6 +222,11 @@ const FLAG_BG = '#FFF4CC';
 const FLAG_BORDER = '#F2C94C';
 
 const styles = StyleSheet.create({
+  course: {
+    color: colors.primary,
+    fontSize: 13,
+    fontWeight: '600',
+  },
   card: {
     flexDirection: 'row',
     alignItems: 'center',

@@ -13,6 +13,8 @@ export type Activity = {
   priority: Priority;
   details: string;
   completed: boolean;
+  /** Class or agenda event it belongs to (a title from the agenda), if any. */
+  subject?: string;
 };
 
 export type ActivityInput = Omit<Activity, 'id' | 'completed'>;
@@ -25,6 +27,11 @@ type ActivitiesContextValue = {
   addActivity: (input: ActivityInput) => void;
   updateActivity: (id: string, patch: Partial<Omit<Activity, 'id'>>) => void;
   removeActivity: (id: string) => void;
+  /**
+   * Adds or refreshes activities with known ids (e.g. imported from Google Classroom).
+   * `merge` decides what an existing one keeps (the student's priority, notes…).
+   */
+  upsertActivities: (incoming: Activity[], merge: (existing: Activity, incoming: Activity) => Activity) => void;
 };
 
 const ActivitiesContext = createContext<ActivitiesContextValue | null>(null);
@@ -77,6 +84,17 @@ export function ActivitiesProvider({ children }: PropsWithChildren) {
     updateActivity: (id, patch) =>
       update((current) => current.map((item) => (item.id === id ? { ...item, ...patch } : item))),
     removeActivity: (id) => update((current) => current.filter((item) => item.id !== id)),
+    upsertActivities: (incoming, merge) =>
+      update((current) => {
+        const byId = new Map(incoming.map((item) => [item.id, item]));
+        const kept = current.map((item) => {
+          const fresh = byId.get(item.id);
+          if (!fresh) return item;
+          byId.delete(item.id);
+          return merge(item, fresh);
+        });
+        return [...byId.values(), ...kept];
+      }),
   };
 
   return <ActivitiesContext value={value}>{children}</ActivitiesContext>;

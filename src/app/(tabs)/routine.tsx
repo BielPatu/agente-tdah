@@ -1,12 +1,25 @@
 import { useState, type ReactNode } from 'react';
-import { Modal, Pressable, StyleSheet, Switch, Text, View } from 'react-native';
+import {
+  KeyboardAvoidingView,
+  Modal,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Switch,
+  Text,
+  View,
+} from 'react-native';
 
 import { ExactAlarmCard } from '@/components/exact-alarm-card';
 import { TimeField } from '@/components/date-time-field';
 import { ActionButton, Card, colors, PageHeader, Screen, TextField } from '@/components/mvp-ui';
 import {
   BLOCK_SUGGESTIONS,
+  DEFAULT_ROUTINE,
+  hasPart,
   newId,
+  removePart,
+  restorePart,
   sortMeals,
   sortRanges,
   sortWeekdays,
@@ -14,6 +27,7 @@ import {
   type Meal,
   type Routine,
   type RoutineBlock,
+  type RoutinePart,
   type SleepPeriod,
   type TimeRange,
 } from '@/lib/routine';
@@ -21,7 +35,32 @@ import { SHORT_WEEKDAY_LABELS, WEEKDAY_LABELS, WEEKDAYS, type Weekday } from '@/
 import { rangeProblem, tidyTime, toMinutes } from '@/lib/time';
 
 type AddKind = 'nap' | 'snack' | 'focus' | 'block';
-type SectionKey = 'sleep' | 'meals' | 'focus' | 'blocks';
+type SectionKey = RoutinePart;
+
+const PART_ORDER: RoutinePart[] = ['sleep', 'meals', 'focus', 'blocks'];
+
+const PART_COPY: Record<RoutinePart, { title: string; effect: string; board: boolean }> = {
+  sleep: {
+    title: 'Sono',
+    effect: 'O sono principal e os cochilos saem da tela Hoje e param de gerar lembretes.',
+    board: true,
+  },
+  meals: {
+    title: 'Refeições',
+    effect: 'Todas as refeições e lanches saem da tela Hoje e param de gerar lembretes.',
+    board: true,
+  },
+  focus: {
+    title: 'Período de foco',
+    effect: 'Os períodos de foco saem da tela Hoje e param de gerar lembretes.',
+    board: true,
+  },
+  blocks: {
+    title: 'Outros compromissos',
+    effect: 'Todos os compromissos cadastrados aqui (trabalho, estágio…) são apagados.',
+    board: false,
+  },
+};
 
 type AddValues = { start: string; end: string; description: string; name: string; weekdays: Weekday[] };
 
@@ -44,6 +83,9 @@ export default function RoutineScreen() {
   }
   // Meals whose description field was opened while still empty.
   const [openDescriptions, setOpenDescriptions] = useState<string[]>([]);
+  // Section waiting for the "remove?" confirmation.
+  const [confirmRemove, setConfirmRemove] = useState<RoutinePart | null>(null);
+  const removedParts = PART_ORDER.filter((part) => !hasPart(routine, part));
 
   // Saved to SQLite on every change; the "Hoje" screen reads the same routine.
   function field<K extends keyof Routine>(key: K) {
@@ -105,7 +147,7 @@ export default function RoutineScreen() {
     const values = { ...input, start: tidyTime(input.start), end: tidyTime(input.end) };
     if (adding === 'nap') {
       setSleep((list) => [
-        list.find((item) => item.kind === 'night')!,
+        ...list.filter((item) => item.kind === 'night'),
         ...sortRanges([
           ...list.filter((item) => item.kind === 'nap'),
           { id: newId('nap'), kind: 'nap' as const, start: values.start, end: values.end },
@@ -147,13 +189,24 @@ export default function RoutineScreen() {
 
   const naps = sleep.filter((item) => item.kind === 'nap');
   const night = sleep.find((item) => item.kind === 'night');
+  // Default items the student removed, offered back with their usual times.
+  const missingMeals = DEFAULT_ROUTINE.meals.filter(
+    (meal) => !meals.some((item) => item.kind === meal.kind),
+  );
+
+  function restoreNight() {
+    setSleep((list) => [DEFAULT_ROUTINE.sleep[0], ...list.filter((item) => item.kind !== 'night')]);
+  }
+  function restoreMeal(meal: Meal) {
+    setMeals((list) => sortMeals([...list, { ...meal, id: newId(meal.kind) }]));
+  }
 
   const sleepSummary = [
     night ? `Dormir ${night.start} · Acordar ${night.end}` : null,
     naps.length ? `${naps.length} ${naps.length === 1 ? 'cochilo' : 'cochilos'}` : null,
   ]
     .filter(Boolean)
-    .join(' · ');
+    .join(' · ') || 'Nenhum horário de sono';
   const mealsSummary = meals.length
     ? meals.map((meal) => `${meal.name} ${meal.time}`).join(' · ')
     : 'Nenhuma refeição';
@@ -178,7 +231,9 @@ export default function RoutineScreen() {
         </Text>
       </Card>
 
+      {hasPart(routine, 'sleep') ? (
       <Section
+          onRemoveSection={() => setConfirmRemove('sleep')}
           icon="Z"
           iconStyle={styles.sleepIcon}
           title="Sono"
@@ -197,8 +252,11 @@ export default function RoutineScreen() {
             allowOvernight
             onChange={(patch) => patchSleep(night.id, patch)}
             onCommit={commitSleep}
+            onRemove={() => setSleep((list) => list.filter((item) => item.id !== night.id))}
           />
-        ) : null}
+        ) : (
+          <RestoreLink label="Sono principal" onPress={restoreNight} />
+        )}
         {naps.map((nap) => (
           <PeriodRow
             key={nap.id}
@@ -212,8 +270,11 @@ export default function RoutineScreen() {
           />
         ))}
       </Section>
+      ) : null}
 
+      {hasPart(routine, 'meals') ? (
       <Section
+          onRemoveSection={() => setConfirmRemove('meals')}
           icon="+"
           iconStyle={styles.mealIcon}
           title="Refeições"
@@ -229,14 +290,21 @@ export default function RoutineScreen() {
           return (
             <View key={meal.id} style={styles.item}>
               <View style={styles.itemHeader}>
-                <Text style={styles.itemTitle}>{meal.name}</Text>
-                {meal.kind === 'snack' ? (
-                  <RemoveButton
-                    label={`Remover ${meal.name} das ${meal.time}`}
-                    onPress={() => setMeals((list) => list.filter((item) => item.id !== meal.id))}
-                  />
-                ) : null}
+                <Text style={styles.itemTitle}>{meal.name || 'Refeição'}</Text>
+                <RemoveButton
+                  label={`Remover ${meal.name} das ${meal.time}`}
+                  onPress={() => setMeals((list) => list.filter((item) => item.id !== meal.id))}
+                />
               </View>
+              <TextField
+                label="Nome"
+                value={meal.name}
+                maxLength={40}
+                onChangeText={(name) => patchMeal(meal.id, { name })}
+                onBlur={() => {
+                  if (!meal.name.trim()) patchMeal(meal.id, { name: 'Refeição' });
+                }}
+              />
               <TimeField
                 label="Horário"
                 value={meal.time}
@@ -276,9 +344,18 @@ export default function RoutineScreen() {
             </View>
           );
         })}
+        {meals.length === 0 ? (
+          <Text style={styles.secondaryText}>Nenhuma refeição. Toque em + para adicionar.</Text>
+        ) : null}
+        {missingMeals.map((meal) => (
+          <RestoreLink key={meal.kind} label={meal.name} onPress={() => restoreMeal(meal)} />
+        ))}
       </Section>
+      ) : null}
 
+      {hasPart(routine, 'focus') ? (
       <Section
+          onRemoveSection={() => setConfirmRemove('focus')}
           icon="25"
           iconStyle={styles.focusIcon}
           title="Período de foco"
@@ -307,8 +384,11 @@ export default function RoutineScreen() {
         ))}
         <Text style={styles.helperText}>Sugestão de duração: 25 minutos com pausas.</Text>
       </Section>
+      ) : null}
 
+      {hasPart(routine, 'blocks') ? (
       <Section
+          onRemoveSection={() => setConfirmRemove('blocks')}
           icon="•••"
           iconStyle={styles.blockIcon}
           title="Outros compromissos"
@@ -352,6 +432,28 @@ export default function RoutineScreen() {
           </PeriodRow>
         ))}
       </Section>
+      ) : null}
+
+      {removedParts.length > 0 ? (
+        <Card>
+          <Text style={styles.cardTitle}>Partes removidas</Text>
+          <Text style={styles.secondaryText}>
+            Toque para trazer de volta, com os horários padrão.
+          </Text>
+          <View style={styles.weekdays}>
+            {removedParts.map((part) => (
+              <Pressable
+                key={part}
+                accessibilityRole="button"
+                accessibilityLabel={`Adicionar ${PART_COPY[part].title} de volta à rotina`}
+                onPress={() => updateRoutine((current) => restorePart(current, part))}
+                style={({ pressed }) => [styles.chip, pressed ? styles.pressed : null]}>
+                <Text style={styles.chipText}>+ {PART_COPY[part].title}</Text>
+              </Pressable>
+            ))}
+          </View>
+        </Card>
+      ) : null}
 
       {!muted ? <ExactAlarmCard /> : null}
 
@@ -373,6 +475,19 @@ export default function RoutineScreen() {
 
       <Text style={styles.prototypeNote}>Suas alterações são salvas neste aparelho.</Text>
 
+      {confirmRemove ? (
+        <RemovePartModal
+          part={confirmRemove}
+          onCancel={() => setConfirmRemove(null)}
+          onConfirm={() => {
+            const part = confirmRemove;
+            setConfirmRemove(null);
+            setExpanded((keys) => keys.filter((key) => key !== part));
+            updateRoutine((current) => removePart(current, part));
+          }}
+        />
+      ) : null}
+
       {adding ? (
         <AddModal kind={adding} onCancel={() => setAdding(null)} onSubmit={handleAdd} />
       ) : null}
@@ -390,6 +505,7 @@ function Section({
   onAdd,
   expanded,
   onToggle,
+  onRemoveSection,
   children,
 }: {
   icon: string;
@@ -402,6 +518,8 @@ function Section({
   onAdd: () => void;
   expanded: boolean;
   onToggle: () => void;
+  /** Asks to take the whole section out of the routine. */
+  onRemoveSection: () => void;
   children: ReactNode;
 }) {
   return (
@@ -433,8 +551,76 @@ function Section({
           <Text style={styles.addButtonText}>+</Text>
         </Pressable>
       </View>
-      {expanded ? children : null}
+      {expanded ? (
+        <>
+          {children}
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`Remover ${title} da rotina`}
+            onPress={onRemoveSection}
+            style={({ pressed }) => [styles.removeSectionLink, pressed ? styles.pressed : null]}>
+            <Text style={styles.removeSectionText}>Remover “{title}” da rotina</Text>
+          </Pressable>
+        </>
+      ) : null}
     </Card>
+  );
+}
+
+/** "Are you sure?" before a whole section leaves the routine. */
+function RemovePartModal({
+  part,
+  onCancel,
+  onConfirm,
+}: {
+  part: RoutinePart;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  const copy = PART_COPY[part];
+  return (
+    <Modal transparent animationType="fade" visible onRequestClose={onCancel}>
+      <View style={styles.backdrop}>
+        <Pressable style={StyleSheet.absoluteFill} onPress={onCancel} accessibilityLabel="Fechar" />
+        <View style={[styles.sheet, styles.warningSheet]} accessibilityViewIsModal>
+          <Text accessibilityRole="header" style={styles.sheetTitle}>
+            Remover “{copy.title}” da rotina?
+          </Text>
+          <Text style={styles.secondaryText}>{copy.effect}</Text>
+          {copy.board ? (
+            <View style={styles.warningBox}>
+              <Text style={styles.warningText}>
+                Os dados de constância de {copy.title.toLowerCase()} vão sumir do seu board pessoal
+                (Meu board), incluindo o histórico já registrado.
+              </Text>
+            </View>
+          ) : null}
+          <Text style={styles.secondaryText}>
+            Você pode adicionar de volta depois, com os horários padrão.
+          </Text>
+          <Pressable
+            accessibilityRole="button"
+            onPress={onConfirm}
+            style={({ pressed }) => [styles.dangerButton, pressed ? styles.pressed : null]}>
+            <Text style={styles.dangerButtonText}>Remover {copy.title.toLowerCase()}</Text>
+          </Pressable>
+          <ActionButton label="Cancelar" variant="quiet" onPress={onCancel} />
+        </View>
+      </View>
+    </Modal>
+  );
+}
+
+/** Brings back a default item (main sleep, breakfast…) that was removed. */
+function RestoreLink({ label, onPress }: { label: string; onPress: () => void }) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`Adicionar ${label} de volta`}
+      onPress={onPress}
+      style={({ pressed }) => [styles.linkButton, pressed ? styles.pressed : null]}>
+      <Text style={styles.linkText}>+ {label}</Text>
+    </Pressable>
   );
 }
 
@@ -616,9 +802,11 @@ function AddModal({
 
   return (
     <Modal transparent animationType="fade" visible onRequestClose={onCancel}>
-      <View style={styles.backdrop}>
+      {/* The keyboard pushes the window up from the bottom; the sheet scrolls if it gets tight. */}
+      <KeyboardAvoidingView behavior="padding" style={styles.backdrop}>
         <Pressable style={StyleSheet.absoluteFill} onPress={onCancel} accessibilityLabel="Fechar" />
-        <View style={styles.sheet} accessibilityViewIsModal>
+        <View style={[styles.sheet, styles.scrollSheet]} accessibilityViewIsModal>
+          <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.scrollSheetContent}>
           <Text accessibilityRole="header" style={styles.sheetTitle}>
             {copy.title}
           </Text>
@@ -680,8 +868,9 @@ function AddModal({
           ) : null}
           <ActionButton label="Adicionar" onPress={submit} />
           <ActionButton label="Cancelar" variant="quiet" onPress={onCancel} />
+          </ScrollView>
         </View>
-      </View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 }
@@ -726,6 +915,44 @@ const styles = StyleSheet.create({
   },
   focusIcon: {
     backgroundColor: colors.yellow,
+  },
+  removeSectionLink: {
+    alignSelf: 'flex-start',
+    paddingTop: 12,
+    paddingBottom: 4,
+  },
+  removeSectionText: {
+    color: '#C2453A',
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  warningSheet: {
+    borderTopWidth: 4,
+    borderTopColor: '#C2453A',
+  },
+  warningBox: {
+    padding: 12,
+    borderRadius: 12,
+    backgroundColor: '#FBEAE8',
+  },
+  warningText: {
+    color: colors.ink,
+    fontSize: 14,
+    lineHeight: 20,
+    fontWeight: '600',
+  },
+  dangerButton: {
+    minHeight: 50,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 18,
+    backgroundColor: '#C2453A',
+  },
+  dangerButtonText: {
+    color: colors.surface,
+    fontSize: 16,
+    fontWeight: '700',
   },
   blockIcon: {
     backgroundColor: '#FBEFE3',
@@ -882,6 +1109,14 @@ const styles = StyleSheet.create({
     padding: 20,
     borderRadius: 20,
     backgroundColor: colors.surface,
+  },
+  scrollSheet: {
+    maxHeight: '100%',
+    padding: 0,
+  },
+  scrollSheetContent: {
+    gap: 12,
+    padding: 20,
   },
   sheetTitle: {
     color: colors.ink,

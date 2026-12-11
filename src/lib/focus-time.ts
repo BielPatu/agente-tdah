@@ -1,4 +1,4 @@
-// Free ("focus") time until each deadline, for the daily focus summaries.
+// Free ("focus") time until each deadline, and the daily list of pending activities.
 // Free = time that isn't sleep, naps, classes/agenda events, other routine parts or meals. The routine's focus
 // periods count as free: they are exactly when the student plans to work.
 
@@ -10,9 +10,6 @@ import { toMinutes } from './time';
 import { buildTodayItems } from './today';
 
 const DAY = 24 * 60;
-/** Summaries per day: after breakfast, after lunch and after dinner (see `summaryTimes`). */
-const FALLBACK_SUMMARY_TIMES = ['08:00', '13:00', '19:00'];
-const MEAL_MINUTES = 30;
 
 type Interval = [start: number, end: number];
 
@@ -37,17 +34,50 @@ export function sleepIntervals(routine: Routine): Interval[] {
   return result;
 }
 
-/** Busy intervals of one calendar day, merged and sorted (minutes since that midnight). */
-export function busyIntervals(day: Date, events: ClassEvent[], routine: Routine): Interval[] {
+/**
+ * Busy intervals of one calendar day, merged and sorted (minutes since that midnight).
+ *
+ * `isFreed` tells which of the day's items the student released from the "Hoje" screen:
+ * their time counts as free unless something else occupies it. Tonight's sleep stays busy
+ * (releasing the "Sono" item only frees what's left of last night's).
+ */
+export function busyIntervals(
+  day: Date,
+  events: ClassEvent[],
+  routine: Routine,
+  isFreed?: (itemId: string) => boolean,
+): Interval[] {
   const items = buildTodayItems(events, routine, todayWeekday(day), toISODate(day));
+  const freed = (id: string) => isFreed?.(id) ?? false;
+
+  const sleep: Interval[] = [];
+  for (const period of routine.sleep) {
+    const start = toMinutes(period.start);
+    const end = toMinutes(period.end);
+    if (start === null || end === null || start === end) continue;
+    if (period.kind === 'nap') {
+      if (freed(`nap-${period.id}`)) continue;
+      if (start < end) sleep.push([start, end]);
+      else sleep.push([0, end], [start, DAY]);
+      continue;
+    }
+    if (start < end) {
+      if (!freed(`sleep-${period.id}`)) sleep.push([start, end]);
+    } else {
+      if (!freed(`sleep-${period.id}`)) sleep.push([0, end]);
+      sleep.push([start, DAY]);
+    }
+  }
+
   const busy: Interval[] = [
-    ...sleepIntervals(routine),
-    // Classes, agenda events, other routine parts (work…) and meals. Naps come from
-    // sleepIntervals; focus periods are free.
+    ...sleep,
+    // Classes, agenda events, other routine parts (work…) and meals. Naps come from the
+    // routine's sleep; focus periods are free.
     ...items
       .filter(
         (item) =>
-          item.kind === 'class' || item.kind === 'event' || item.kind === 'block' || item.kind === 'meal',
+          (item.kind === 'class' || item.kind === 'event' || item.kind === 'block' || item.kind === 'meal') &&
+          !freed(item.id),
       )
       .map((item): Interval => [item.start, Math.min(DAY, item.end)]),
   ].filter(([a, b]) => b > a);
@@ -104,83 +134,59 @@ export function formatDeadlineMoment(deadline: Date, now: Date) {
   const days = Math.round((startOfDay(deadline).getTime() - startOfDay(now).getTime()) / 86_400_000);
   if (days === 0) return `hoje às ${time}`;
   if (days === 1) return `amanhã às ${time}`;
+  if (days === -1) return `ontem às ${time}`;
   const weekday = deadline.toLocaleDateString('pt-BR', { weekday: 'long' }).replace('-feira', '');
   const date = `${String(deadline.getDate()).padStart(2, '0')}/${String(deadline.getMonth() + 1).padStart(2, '0')}`;
   return `${weekday} (${date}) às ${time}`;
 }
 
-/**
- * The 3 moments of the day for the summary: right after breakfast, lunch and dinner (fallback
- * 08:00 / 13:00 / 19:00). A moment that falls in a class moves to when that class ends;
- * one that falls asleep is dropped.
- */
-export function summaryTimes(day: Date, events: ClassEvent[], routine: Routine): number[] {
-  const meals = ['breakfast', 'lunch', 'dinner'] as const;
-  const busy = busyIntervals(day, events, routine);
-  const sleep = sleepIntervals(routine);
-  const times: number[] = [];
+/** Morning digest: 30 min after waking up (fallback 08:00). */
+const MORNING_FALLBACK = 8 * 60;
+/** Night digest: 21:00, or 1 h before bedtime for someone who goes to bed before 22:00. */
+const NIGHT_DEFAULT = 21 * 60;
 
-  meals.forEach((kind, index) => {
-    const meal = routine.meals.find((m) => m.kind === kind);
-    let at = (meal ? toMinutes(meal.time) : null) ?? toMinutes(FALLBACK_SUMMARY_TIMES[index])!;
-    if (meal) at += MEAL_MINUTES;
-    const blocking = busy.find(([a, b]) => at >= a && at < b);
-    if (blocking) at = blocking[1];
-    if (at >= DAY || sleep.some(([a, b]) => at >= a && at < b)) return;
-    if (!times.includes(at)) times.push(at);
-  });
-  return times.sort((a, b) => a - b);
+/**
+ * When the two daily "pending activities" notifications go out: in the morning, shortly after
+ * the student wakes up, and at night at 21:00 (earlier for early sleepers). Odd sleep schedules
+ * use the defaults.
+ */
+export function digestTimes(routine: Routine): { morning: number; night: number } {
+  const night = routine.sleep.find((period) => period.kind === 'night');
+  const wake = night ? toMinutes(night.end) : null;
+  const bed = night ? toMinutes(night.start) : null;
+  const morning = wake !== null ? wake + 30 : null;
+  const evening = bed !== null && bed - 60 < NIGHT_DEFAULT ? bed - 60 : NIGHT_DEFAULT;
+  return {
+    morning: morning !== null && morning >= 5 * 60 && morning <= 11 * 60 ? morning : MORNING_FALLBACK,
+    night: evening >= 18 * 60 ? evening : NIGHT_DEFAULT,
+  };
 }
 
-export type FocusLine = { activity: Activity; deadline: Date; focusMinutes: number };
-
-/** Open activities still ahead of `at`, nearest deadline first, with their free time. */
-export function focusLines(
-  at: Date,
+/**
+ * The notification listing every pending activity with its deadline, nearest first.
+ * Overdue ones stay in the list, marked. Returns null when nothing is pending.
+ */
+export function pendingDigestText(
   activities: Activity[],
-  events: ClassEvent[],
-  routine: Routine,
-): FocusLine[] {
-  return activities
+  at: Date,
+  moment: 'morning' | 'night',
+  maxLines = 6,
+): { title: string; body: string } | null {
+  const pending = activities
     .filter((activity) => !activity.completed)
     .map((activity) => ({ activity, deadline: deadlineOf(activity) }))
-    .filter(({ deadline }) => deadline > at)
-    .sort((a, b) => a.deadline.getTime() - b.deadline.getTime())
-    .map(({ activity, deadline }) => ({
-      activity,
-      deadline,
-      focusMinutes: focusMinutesBetween(at, deadline, events, routine),
-    }));
-}
+    .sort((a, b) => a.deadline.getTime() - b.deadline.getTime());
+  if (!pending.length) return null;
 
-/**
- * Notification text. One activity: the full sentence. Several: the nearest in full, the next
- * ones as short lines (Android shows them when the notification is expanded).
- */
-export function focusSummaryText(lines: FocusLine[], at: Date, maxLines = 3) {
-  const [first, ...rest] = lines;
-  const sentence = (line: FocusLine) =>
-    line.focusMinutes >= 5
-      ? `Sua deadline para ${line.activity.name} é ${formatDeadlineMoment(line.deadline, at)}. ` +
-        `Você tem, até lá, ${formatFocus(line.focusMinutes)} de foco para desenvolver sua atividade.`
-      : `Sua deadline para ${line.activity.name} é ${formatDeadlineMoment(line.deadline, at)}, ` +
-        'e sua rotina não tem tempo livre até lá. Que tal reorganizar algo hoje?';
-  const others = rest
-    .slice(0, maxLines - 1)
-    .map(
-      (line) =>
-        `• ${line.activity.name}: ${formatDeadlineMoment(line.deadline, at)} · ${formatFocus(line.focusMinutes)} de foco`,
-    );
-  const hidden = rest.length - others.length;
+  const lines = pending.slice(0, maxLines).map(({ activity, deadline }) =>
+    deadline <= at
+      ? `• ${activity.name}: ⚠️ atrasada (era ${formatDeadlineMoment(deadline, at)})`
+      : `• ${activity.name}: ${formatDeadlineMoment(deadline, at)}`,
+  );
+  const hidden = pending.length - lines.length;
+  const count = pending.length === 1 ? '1 atividade pendente' : `${pending.length} atividades pendentes`;
   return {
-    title:
-      lines.length === 1
-        ? first.focusMinutes >= 5
-          ? `⏳ ${formatFocus(first.focusMinutes)} de foco até ${first.activity.name}`
-          : `⚠️ Sem tempo livre até ${first.activity.name}`
-        : `⏳ Seu tempo de foco para ${lines.length} entregas`,
-    body: [sentence(first), ...others, hidden > 0 ? `+ ${hidden} outras no app.` : null]
-      .filter(Boolean)
-      .join('\n'),
+    title: moment === 'morning' ? `☀️ Bom dia! ${count}` : `🌚 Lembrando: ${count}`,
+    body: [...lines, hidden > 0 ? `+ ${hidden} outras no app.` : null].filter(Boolean).join('\n'),
   };
 }

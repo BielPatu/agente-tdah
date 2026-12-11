@@ -1,6 +1,7 @@
 import { useSQLiteContext } from 'expo-sqlite';
-import { createContext, use, useEffect, useState, type PropsWithChildren } from 'react';
+import { createContext, use, useEffect, useMemo, useState, type PropsWithChildren } from 'react';
 
+import { addDays, toISODate } from './dates';
 import { mergeConsecutiveClasses, sortEvents, type ClassEvent, type Weekday } from './schedule-model';
 import { tidyTime } from './time';
 
@@ -75,14 +76,42 @@ type ScheduleContextValue = {
   /** Adds or replaces one event (used by the Agenda tab). */
   saveEvent: (event: ClassEvent) => Promise<void>;
   removeEvent: (id: string) => Promise<void>;
+  /** Removes several events at once (e.g. every class of a subject). */
+  removeEvents: (ids: string[]) => Promise<void>;
+  /** Calls classes off on given days, without touching the weekly event. */
+  cancelOccurrences: (occurrences: { eventId: string; date: string }[]) => Promise<void>;
+  /** Undoes a cancellation. */
+  restoreOccurrence: (eventId: string, date: string) => Promise<void>;
 };
+
+const CANCELLED_KEY = 'cancelled-classes';
+/** Event id → a day an every-other-week class takes place (see ClassEvent.everyOtherWeekFrom). */
+const BIWEEKLY_KEY = 'biweekly-classes';
 
 const ScheduleContext = createContext<ScheduleContextValue | null>(null);
 
 /** Weekly classes persisted on-device with expo-sqlite (see src/lib/db.ts). */
 export function ScheduleProvider({ children }: PropsWithChildren) {
   const db = useSQLiteContext();
-  const [events, setEvents] = useState<ClassEvent[]>([]);
+  const [storedEvents, setEvents] = useState<ClassEvent[]>([]);
+  // Event id → days it was called off. In app_settings, so the events table stays as is.
+  const [cancellations, setCancellations] = useState<Record<string, string[]>>({});
+  const [biweekly, setBiweekly] = useState<Record<string, string>>({});
+  const events = useMemo(
+    () =>
+      storedEvents.map((event) => {
+        const cancelledDates = cancellations[event.id];
+        const everyOtherWeekFrom = event.date ? undefined : biweekly[event.id];
+        return cancelledDates?.length || everyOtherWeekFrom
+          ? {
+              ...event,
+              ...(cancelledDates?.length ? { cancelledDates } : null),
+              ...(everyOtherWeekFrom ? { everyOtherWeekFrom } : null),
+            }
+          : event;
+      }),
+    [storedEvents, cancellations, biweekly],
+  );
   const [isSetupComplete, setIsSetupComplete] = useState(false);
   const [isLoaded, setIsLoaded] = useState(false);
   const [isUpdatingSchedule, setIsUpdatingSchedule] = useState(false);
@@ -97,7 +126,18 @@ export function ScheduleProvider({ children }: PropsWithChildren) {
         const setting = await db.getFirstAsync<{ value: string }>(
           "SELECT value FROM app_settings WHERE key = 'setup_complete'",
         );
+        const cancelledRow = await db.getFirstAsync<{ value: string }>(
+          'SELECT value FROM app_settings WHERE key = ?',
+          [CANCELLED_KEY],
+        );
         if (cancelled) return;
+        if (cancelledRow) setCancellations(JSON.parse(cancelledRow.value) as Record<string, string[]>);
+        const biweeklyRow = await db.getFirstAsync<{ value: string }>(
+          'SELECT value FROM app_settings WHERE key = ?',
+          [BIWEEKLY_KEY],
+        );
+        if (cancelled) return;
+        if (biweeklyRow) setBiweekly(JSON.parse(biweeklyRow.value) as Record<string, string>);
         let loaded = rows.map(fromRow);
 
         // Schedules saved before consecutive periods were joined: merge them once, in place.
@@ -168,15 +208,78 @@ export function ScheduleProvider({ children }: PropsWithChildren) {
     setIsUpdatingSchedule(false);
   }
 
+  async function saveBiweekly(next: Record<string, string>) {
+    setBiweekly(next);
+    await db.runAsync('INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)', [
+      BIWEEKLY_KEY,
+      JSON.stringify(next),
+    ]);
+  }
+
   async function saveEvent(input: ClassEvent) {
-    const event = tidyEvent(input);
+    // Derived fields live in app_settings, not in the row.
+    const { cancelledDates: _cancelled, everyOtherWeekFrom, ...rest } = input;
+    const event = tidyEvent(rest);
     await db.runAsync(INSERT_SQL, toParams(event));
+    const anchor = event.date ? undefined : everyOtherWeekFrom;
+    if ((biweekly[event.id] ?? undefined) !== anchor) {
+      const next = { ...biweekly };
+      if (anchor) next[event.id] = anchor;
+      else delete next[event.id];
+      await saveBiweekly(next);
+    }
     setEvents((current) => sortEvents([...current.filter((e) => e.id !== event.id), event]));
   }
 
   async function removeEvent(id: string) {
-    await db.runAsync('DELETE FROM class_events WHERE id = ?', [id]);
-    setEvents((current) => current.filter((e) => e.id !== id));
+    await removeEvents([id]);
+  }
+
+  async function saveCancellations(next: Record<string, string[]>) {
+    // Days long gone don't matter anymore: keep the list small.
+    const cutoff = toISODate(addDays(new Date(), -7));
+    const pruned = Object.fromEntries(
+      Object.entries(next)
+        .map(([id, dates]) => [id, dates.filter((date) => date >= cutoff).sort()] as const)
+        .filter(([, dates]) => dates.length),
+    );
+    setCancellations(pruned);
+    await db.runAsync('INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)', [
+      CANCELLED_KEY,
+      JSON.stringify(pruned),
+    ]);
+  }
+
+  async function removeEvents(ids: string[]) {
+    await db.withTransactionAsync(async () => {
+      for (const id of ids) await db.runAsync('DELETE FROM class_events WHERE id = ?', [id]);
+    });
+    setEvents((current) => current.filter((e) => !ids.includes(e.id)));
+    if (ids.some((id) => biweekly[id])) {
+      const next = { ...biweekly };
+      for (const id of ids) delete next[id];
+      await saveBiweekly(next);
+    }
+    if (ids.some((id) => cancellations[id])) {
+      const next = { ...cancellations };
+      for (const id of ids) delete next[id];
+      await saveCancellations(next);
+    }
+  }
+
+  async function cancelOccurrences(occurrences: { eventId: string; date: string }[]) {
+    const next = { ...cancellations };
+    for (const { eventId, date } of occurrences) {
+      next[eventId] = [...new Set([...(next[eventId] ?? []), date])];
+    }
+    await saveCancellations(next);
+  }
+
+  async function restoreOccurrence(eventId: string, date: string) {
+    await saveCancellations({
+      ...cancellations,
+      [eventId]: (cancellations[eventId] ?? []).filter((d) => d !== date),
+    });
   }
 
   return (
@@ -193,6 +296,9 @@ export function ScheduleProvider({ children }: PropsWithChildren) {
         resetSetup,
         saveEvent,
         removeEvent,
+        removeEvents,
+        cancelOccurrences,
+        restoreOccurrence,
       }}>
       {children}
     </ScheduleContext>
