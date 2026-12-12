@@ -9,6 +9,7 @@ import {
   pendingDigestText,
   sleepIntervals,
 } from './focus-time';
+import { emojiOr } from './emoji';
 import { planFocus, suggestionsIn } from './focus-plan';
 import { isNotificationsModuleAvailable, Notifications } from './notifications-module';
 import type { Activity, Priority } from './activities';
@@ -262,6 +263,8 @@ export type ActivityNoticeInfo = {
   priority?: Priority;
   subject?: string;
   details?: string;
+  /** The activity's emoji (chosen or the default 📋). */
+  emoji?: string;
   /** ms epoch */
   deadline: number;
 };
@@ -272,6 +275,7 @@ export function noticeInfo(activity: Activity): ActivityNoticeInfo {
     priority: activity.priority,
     subject: activity.subject,
     details: activity.details,
+    emoji: emojiOr(activity.emoji, 'activity'),
     deadline: deadlineOf(activity).getTime(),
   };
 }
@@ -284,7 +288,7 @@ export function noticeInfo(activity: Activity): ActivityNoticeInfo {
 export function activityNotice(
   info: ActivityNoticeInfo,
   at: Date,
-  { icon = '📌', absolute = false }: { icon?: string; absolute?: boolean } = {},
+  { icon, absolute = false }: { icon?: string; absolute?: boolean } = {},
 ) {
   const deadline = new Date(info.deadline);
   const due = absolute ? absoluteDeadline(deadline) : formatDeadlineMoment(deadline, at);
@@ -292,7 +296,7 @@ export function activityNotice(
     ? `Prioridade ${info.priority.toLowerCase()} ${PRIORITY_DOT[info.priority]} · entrega ${due}`
     : `Entrega ${due}`;
   return {
-    title: `${icon} ${info.name} · faltam ${timeLeftLabel(info.deadline - at.getTime())}`,
+    title: `${icon ?? info.emoji ?? '📌'} ${info.name} · faltam ${timeLeftLabel(info.deadline - at.getTime())}`,
     body: [
       summary,
       info.subject ? `📘 ${info.subject}` : null,
@@ -309,7 +313,11 @@ export function stickyText(info: ActivityNoticeInfo, at: Date) {
 }
 
 function reminderBody(item: TodayItem, minutesLeft: number) {
-  const time = `${formatMinutes(item.start)}–${formatMinutes(item.end)}`;
+  // A reminder without an end (medicine at 06:00) has just its time.
+  const time =
+    item.end > item.start
+      ? `${formatMinutes(item.start)}–${formatMinutes(item.end)}`
+      : `às ${formatMinutes(item.start)}`;
   const where = item.detail ? ` · ${item.detail}` : '';
   if (minutesLeft > 0) return `Começa em ${minutesLeft} minutos (${time})${where}`;
   // Right on time (routine items).
@@ -323,7 +331,7 @@ function reminderBody(item: TodayItem, minutesLeft: number) {
 function focusText(suggested: { activity: Activity }[], item: TodayItem) {
   const time = `${formatMinutes(item.start)}–${formatMinutes(item.end)}`;
   return {
-    title: '🎯 Chegou seu tempo de focar',
+    title: `${item.emoji ?? '🎯'} Chegou seu tempo de focar`,
     body: suggested.length
       ? `Atividades sugeridas: ${suggested.map(({ activity }) => activity.name).join(', ')}.`
       : `${time} · Sem atividades pendentes: bom momento para revisar ou adiantar algo.`,
@@ -461,7 +469,10 @@ export function planNotifications({
             item.kind === 'focus'
               ? focusText(suggestionsIn(focusPlan, activities, iso, item.start, item.end), item)
               : {
-                  title: item.kind === 'sleep' ? '🌙 Hora de dormir' : item.title,
+                  title:
+                    item.kind === 'sleep'
+                      ? `${item.emoji ?? '🌙'} Hora de dormir`
+                      : `${item.emoji ? `${item.emoji} ` : ''}${item.title}`,
                   body: reminderBody(item, minutesLeft),
                 };
           plan.push({

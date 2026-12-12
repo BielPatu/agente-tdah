@@ -20,14 +20,15 @@ import {
 } from '@/lib/notifications';
 import { clearDeadlineStickies, syncDeadlineStickies } from '@/lib/deadline-stickies';
 import { useRoutine } from '@/lib/routine';
-import { useSchedule } from '@/lib/schedule';
+import { useBusyEvents } from '@/lib/agenda-events';
 
 /**
  * Keeps the scheduled reminders in sync with the agenda/routine and handles taps on
  * notification actions. Renders nothing; mount it once while the user is logged in.
  */
 export function NotificationManager() {
-  const { events } = useSchedule();
+  // Classes plus the calendar's timed events, each with its reminder.
+  const events = useBusyEvents();
   const { routine } = useRoutine();
   const progress = useDayProgress();
   const { activities } = useActivities();

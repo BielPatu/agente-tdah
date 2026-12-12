@@ -12,11 +12,16 @@ import {
 
 import { DateField, TimeField } from '@/components/date-time-field';
 import { ActionButton, Card, colors, PageHeader, Screen, TextField } from '@/components/mvp-ui';
+import { AgendaEventCard, AgendaEventEditor } from '@/components/agenda-event-editor';
 import { CancelClassSheet } from '@/components/cancel-class-sheet';
 import { useKeepFocusedInputVisible } from '@/components/keyboard';
 import { ClassroomSuggestion, CoursePicker } from '@/components/classroom-ui';
 import { DisciplineList } from '@/components/discipline-list';
+import { EmojiField } from '@/components/emoji-field';
+import { emojiOr } from '@/lib/emoji';
+import { LinkedText } from '@/components/linked-text';
 import { SubjectLinkButtons } from '@/components/subject-link-buttons';
+import { agendaEventsOn, isAllDay, useAgendaEvents, type AgendaEvent } from '@/lib/agenda-events';
 import { useCalendarSync } from '@/lib/calendar-sync';
 import { suggestCourse, useClassroom } from '@/lib/classroom';
 import { addDays, formatDueInput, fromISODate, parseDueInput, toISODate } from '@/lib/dates';
@@ -33,7 +38,7 @@ import {
   type Weekday,
 } from '@/lib/schedule';
 import { LINK_KINDS, normalizeLink, useSubjectLinks } from '@/lib/subject-links';
-import { compareTimes, oneHourAfter, rangeProblem } from '@/lib/time';
+import { compareTimes, oneHourAfter, rangeProblem, toMinutes } from '@/lib/time';
 
 const DANGER = '#C2453A';
 
@@ -66,15 +71,29 @@ export default function AgendaScreen() {
   const [editor, setEditor] = useState<EditorState | null>(null);
   // Tapping a class in the day's list: call it off (editing lives in "Disciplinas").
   const [cancelling, setCancelling] = useState<{ event: ClassEvent; date: string } | null>(null);
+  // The calendar's own events (not classes): created from the calendar card.
+  const { agendaEvents, saveAgendaEvent, removeAgendaEvent } = useAgendaEvents();
+  const [eventEditor, setEventEditor] = useState<{ event: AgendaEvent | null } | null>(null);
 
   const days = WEEKDAYS.map((weekday, index) => {
     const date = addDays(weekStart, index);
     const iso = toISODate(date);
     // Called-off classes still show in the day's list, but not in the dots.
-    const count = eventsOn(events, iso).filter((e) => !e.cancelledDates?.includes(iso)).length;
+    const count =
+      eventsOn(events, iso).filter((e) => !e.cancelledDates?.includes(iso)).length +
+      agendaEventsOn(agendaEvents, iso).length;
     return { weekday, date, iso, count };
   });
   const dayEvents = eventsOn(events, selected);
+  const dayAgendaEvents = agendaEventsOn(agendaEvents, selected);
+  // Whole-day events first, then everything by start time.
+  const dayList = [
+    ...dayAgendaEvents.filter(isAllDay).map((event) => ({ type: 'agenda' as const, event, start: -1 })),
+    ...dayAgendaEvents
+      .filter((event) => !isAllDay(event))
+      .map((event) => ({ type: 'agenda' as const, event, start: toMinutes(event.start) ?? 0 })),
+    ...dayEvents.map((event) => ({ type: 'class' as const, event, start: toMinutes(event.start) ?? 0 })),
+  ].sort((a, b) => a.start - b.start);
   const selectedDate = fromISODate(selected);
   const isCurrentWeek = toISODate(weekStart) === toISODate(mondayOf(new Date()));
 
@@ -147,6 +166,13 @@ export default function AgendaScreen() {
             );
           })}
         </View>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityHint="Abre a janela para adicionar um evento ao calendário"
+          onPress={() => setEventEditor({ event: null })}
+          style={({ pressed }) => [styles.newEventButton, pressed ? styles.pressed : null]}>
+          <Text style={styles.newEventText}>＋ Novo evento</Text>
+        </Pressable>
       </Card>
 
       <View style={styles.dayHeader}>
@@ -156,27 +182,35 @@ export default function AgendaScreen() {
           </Text>
           <Text style={styles.secondaryText}>
             {selectedDate.toLocaleDateString('pt-BR', { day: 'numeric', month: 'long' })} ·{' '}
-            {dayEvents.length} {dayEvents.length === 1 ? 'evento' : 'eventos'}
+            {dayList.length} {dayList.length === 1 ? 'evento' : 'eventos'}
           </Text>
         </View>
       </View>
 
-      {dayEvents.length === 0 ? (
+      {dayList.length === 0 ? (
         <Card style={styles.emptyCard}>
           <Text style={styles.secondaryText}>
-            Nada marcado neste dia. Use o botão “Novo evento” abaixo para adicionar um.
+            Nada marcado neste dia. Use “Novo evento”, no calendário, para adicionar um.
           </Text>
         </Card>
       ) : null}
 
-      {dayEvents.map((event) => (
-        <EventCard
-          key={event.id}
-          event={event}
-          isCancelled={!!event.cancelledDates?.includes(selected)}
-          onPress={() => setCancelling({ event, date: selected })}
-        />
-      ))}
+      {dayList.map((entry) =>
+        entry.type === 'agenda' ? (
+          <AgendaEventCard
+            key={`agenda-${entry.event.id}`}
+            event={entry.event}
+            onPress={() => setEventEditor({ event: entry.event })}
+          />
+        ) : (
+          <EventCard
+            key={entry.event.id}
+            event={entry.event}
+            isCancelled={!!entry.event.cancelledDates?.includes(selected)}
+            onPress={() => setCancelling({ event: entry.event, date: selected })}
+          />
+        ),
+      )}
 
       <DisciplineList
         events={events}
@@ -197,7 +231,7 @@ export default function AgendaScreen() {
             accessibilityRole="button"
             onPress={() => setEditor({ event: null, defaultDate: selected })}
             style={({ pressed }) => [styles.addButton, pressed ? styles.pressed : null]}>
-            <Text style={styles.addButtonText}>Novo evento</Text>
+            <Text style={styles.addButtonText}>Nova disciplina</Text>
           </Pressable>
         </View>
       </Card>
@@ -207,6 +241,22 @@ export default function AgendaScreen() {
           event={events.find((e) => e.id === cancelling.event.id) ?? cancelling.event}
           date={cancelling.date}
           onClose={() => setCancelling(null)}
+        />
+      ) : null}
+
+      {eventEditor ? (
+        <AgendaEventEditor
+          event={eventEditor.event}
+          defaultDate={selected}
+          onCancel={() => setEventEditor(null)}
+          onSave={async (event) => {
+            await saveAgendaEvent(event);
+            setEventEditor(null);
+          }}
+          onDelete={async (id) => {
+            await removeAgendaEvent(id);
+            setEventEditor(null);
+          }}
         />
       ) : null}
 
@@ -279,10 +329,12 @@ function EventCard({
         <Text style={styles.eventEnd}>{event.end}</Text>
       </View>
       <View style={styles.eventBody}>
-        <Text style={[styles.eventTitle, isCancelled ? styles.strike : null]}>{event.title}</Text>
+        <Text style={[styles.eventTitle, isCancelled ? styles.strike : null]}>
+          {emojiOr(event.emoji, 'subject')} {event.title}
+        </Text>
         {isCancelled ? <Text style={styles.cancelledTag}>Cancelada neste dia</Text> : null}
-        {detail ? <Text style={styles.secondaryText}>{detail}</Text> : null}
-        {event.notes ? <Text style={styles.eventNotes}>{event.notes}</Text> : null}
+        {detail ? <LinkedText style={styles.secondaryText}>{detail}</LinkedText> : null}
+        {event.notes ? <LinkedText style={styles.eventNotes}>{event.notes}</LinkedText> : null}
         <SubjectLinkButtons subject={event.title} />
         <View style={styles.tags}>
           <Text style={[styles.tag, isManual ? styles.tagManual : styles.tagPrint]}>
@@ -313,7 +365,9 @@ function EventEditor({
   onDelete: (id: string) => Promise<void>;
 }) {
   const isNew = event === null;
-  const { events } = useSchedule();
+  const { events, setSubjectEmoji } = useSchedule();
+  // Shared by every class with this name.
+  const [emoji, setEmoji] = useState<string | undefined>(event?.emoji);
   const [conflicts, setConflicts] = useState<{ draft: ClassEvent; with: ClassEvent[] } | null>(null);
   const [title, setTitle] = useState(event?.title ?? '');
   // Classes repeat every week or every other week; only a new or one-off event can be "só uma vez".
@@ -360,7 +414,7 @@ function EventEditor({
   const [isSaving, setIsSaving] = useState(false);
 
   async function submit() {
-    if (!title.trim()) return setError('Dê um nome ao evento.');
+    if (!title.trim()) return setError('Dê um nome à disciplina.');
     const problem = rangeProblem(start, end);
     if (problem) return setError(problem);
     for (const [kind, text] of [
@@ -431,6 +485,7 @@ function EventEditor({
           classroom.syncActivities().catch((e) => console.warn('[agenda] classroom sync failed', e));
         }
       }
+      await setSubjectEmoji(draft.title, emoji);
       await onSave(draft);
     } catch (e) {
       console.error('[agenda] failed to save event', e);
@@ -452,9 +507,12 @@ function EventEditor({
             scrollEventThrottle={32}
             keyboardShouldPersistTaps="handled"
             contentContainerStyle={styles.sheetContent}>
-            <Text accessibilityRole="header" style={styles.sheetTitle}>
-              {isNew ? 'Novo evento' : 'Editar evento'}
-            </Text>
+            <View style={styles.titleRow}>
+              <EmojiField value={emoji} kind="subject" onChange={setEmoji} label="Emoji da disciplina" />
+              <Text accessibilityRole="header" style={[styles.sheetTitle, styles.titleText]}>
+                {isNew ? 'Nova disciplina' : 'Editar disciplina'}
+              </Text>
+            </View>
             {event?.source === 'print' ? (
               <Text style={styles.secondaryText}>
                 Lido do seu print. Corrija o que a IA tiver entendido errado.
@@ -465,7 +523,7 @@ function EventEditor({
 
             <TextField
               label="Nome"
-              placeholder="Ex.: Grupo de estudos"
+              placeholder="Ex.: Cálculo I"
               value={title}
               onChangeText={setTitle}
             />
@@ -794,7 +852,7 @@ function Chip({
         compact ? styles.chipCompact : null,
         selected ? styles.chipSelected : null,
       ]}>
-      <Text style={[styles.chipText, selected ? styles.chipTextSelected : null]}>{label}</Text>
+      <Text numberOfLines={compact ? 1 : undefined} style={[styles.chipText, selected ? styles.chipTextSelected : null]}>{label}</Text>
     </Pressable>
   );
 }
@@ -913,6 +971,20 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: colors.primary,
+  },
+  newEventButton: {
+    minHeight: 46,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: colors.primary,
+    backgroundColor: colors.primarySoft,
+  },
+  newEventText: {
+    color: colors.primary,
+    fontSize: 16,
+    fontWeight: '700',
   },
   addButtonText: {
     color: colors.surface,
@@ -1080,6 +1152,14 @@ const styles = StyleSheet.create({
     gap: 12,
     padding: 20,
   },
+  titleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  titleText: {
+    flex: 1,
+  },
   sheetTitle: {
     color: colors.ink,
     fontSize: 20,
@@ -1094,10 +1174,10 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: 8,
   },
+  /** The seven days always on one line, sharing the width. */
   weekdayChips: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 6,
+    gap: 4,
   },
   chip: {
     flex: 1,
@@ -1111,8 +1191,8 @@ const styles = StyleSheet.create({
     backgroundColor: colors.surface,
   },
   chipCompact: {
-    flex: 0,
-    minWidth: 52,
+    minWidth: 0,
+    paddingHorizontal: 0,
   },
   chipSelected: {
     backgroundColor: colors.primarySoft,

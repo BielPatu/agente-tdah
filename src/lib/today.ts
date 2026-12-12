@@ -1,5 +1,6 @@
 import type { Priority } from './activities';
 import type { Routine } from './routine';
+import { emojiOr, mealEmojiKind } from './emoji';
 import { toMinutes } from './time';
 import { occursOn, type ClassEvent, type Weekday } from './schedule-model';
 
@@ -19,6 +20,8 @@ export type TodayItem = {
   end: number;
   /** An activity's own block (focus suggestion): shown in its priority's colors. */
   priority?: Priority;
+  /** Shown before the title: the one chosen for it, or its kind's default. */
+  emoji?: string;
 };
 
 const MEAL_MINUTES = 30;
@@ -70,10 +73,13 @@ export function buildTodayItems(
       detail: [event.location, event.professor].filter(Boolean).join(' · ') || undefined,
       start,
       end: Math.max(end, start),
+      emoji: emojiOr(event.emoji, 'subject'),
     });
   }
 
   for (const period of routine.focus) {
+    // No weekdays saved (older versions) = every day.
+    if (period.weekdays && !period.weekdays.includes(weekday)) continue;
     const start = toMinutes(period.start);
     const end = toMinutes(period.end);
     if (start === null || end === null || end <= start) continue;
@@ -84,15 +90,25 @@ export function buildTodayItems(
       detail: 'Blocos de 25 min com pausas',
       start,
       end,
+      emoji: emojiOr(period.emoji, 'focus'),
     });
   }
 
-  for (const block of routine.blocks) {
+  const ownItems = (routine.custom ?? []).map((item) => ({ ...item, idPrefix: 'custom' }));
+  for (const block of [...routine.blocks.map((item) => ({ ...item, idPrefix: 'block' })), ...ownItems]) {
     if (!block.weekdays.includes(weekday)) continue;
     const start = toMinutes(block.start);
-    const end = toMinutes(block.end);
-    if (start === null || end === null || end <= start) continue;
-    items.push({ id: `block-${block.id}`, kind: 'block', title: block.name, start, end });
+    // No end: a reminder at that time (medicine at 06:00), taking no time.
+    const end = block.end.trim() ? toMinutes(block.end) : start;
+    if (start === null || end === null || end < start) continue;
+    items.push({
+      id: `${block.idPrefix}-${block.id}`,
+      kind: 'block',
+      title: block.name,
+      start,
+      end,
+      emoji: emojiOr(block.emoji, 'block'),
+    });
   }
 
   for (const meal of routine.meals) {
@@ -106,6 +122,7 @@ export function buildTodayItems(
       detail: meal.description.trim() || undefined,
       start,
       end: start + MEAL_MINUTES,
+      emoji: emojiOr(meal.emoji, mealEmojiKind(meal.kind)),
     });
   }
 
@@ -124,6 +141,7 @@ export function buildTodayItems(
       detail: `${overnight ? 'Noite de ontem · ' : ''}${formatDuration(duration)} planejadas. Conseguiu dormir?`,
       start: overnight ? start - 1440 : start,
       end,
+      emoji: emojiOr(period.emoji, 'sleep'),
     });
   }
 
@@ -132,7 +150,14 @@ export function buildTodayItems(
     const start = toMinutes(period.start);
     const end = toMinutes(period.end);
     if (start === null || end === null || end <= start) continue;
-    items.push({ id: `nap-${period.id}`, kind: 'nap', title: 'Cochilo', start, end });
+    items.push({
+      id: `nap-${period.id}`,
+      kind: 'nap',
+      title: 'Cochilo',
+      start,
+      end,
+      emoji: emojiOr(period.emoji, 'sleep'),
+    });
   }
 
   return items.sort((a, b) => a.start - b.start || a.end - b.end);

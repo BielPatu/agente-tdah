@@ -45,6 +45,8 @@ export type Board = {
     bestWeekday: Weekday | null;
   };
   classes: Ratio & { skipped: number };
+  /** Each item added with "Adicionar à rotina" (Academia, Terapia…): how often it happened. */
+  custom: { id: string; name: string; emoji?: string; ratio: Ratio; skipped: number }[];
   meals: { kind: 'breakfast' | 'lunch' | 'dinner'; label: string; ratio: Ratio; skipped: number }[];
   rest: {
     /** Nights the student said they slept as planned (checked off) vs nights already over. */
@@ -54,7 +56,17 @@ export type Board = {
     sleepMinutesPerNight: number;
   };
   /** Planned minutes over the next 7 days (current routine and agenda). */
-  week: { sleep: number; classes: number; meals: number; focus: number; free: number };
+  week: {
+    sleep: number;
+    classes: number;
+    /** All items added with "Adicionar à rotina" together. */
+    custom: number;
+    /** The same, item by item (Academia, Terapia…), in the routine's order. */
+    customItems: { id: string; name: string; emoji?: string; minutes: number }[];
+    meals: number;
+    focus: number;
+    free: number;
+  };
   insights: Insight[];
 };
 
@@ -103,10 +115,15 @@ const percent = (value: number) => `${Math.round(value * 100)}%`;
 
 /** Planned minutes per category over the next 7 days. Each minute counts once (priority order). */
 function plannedWeek(schedule: ClassEvent[], routine: Routine, now: Date) {
-  const totals = { sleep: 0, classes: 0, meals: 0, focus: 0, free: 0 };
+  const totals = { sleep: 0, classes: 0, custom: 0, meals: 0, focus: 0, free: 0 };
+  const own = routine.custom ?? [];
+  const ownCode = new Map(own.map((item, index) => [`custom-${item.id}`, 10 + index]));
+  const ownMinutes = own.map(() => 0);
   for (let offset = 0; offset < 7; offset += 1) {
     const day = addDays(now, offset);
-    const minutes = new Uint8Array(DAY); // 0 free, 1 sleep, 2 class, 3 meal, 4 focus
+    // 0 free, 1 sleep, 2 class/commitment, 3 meal, 4 focus, 10+ each item added with
+    // "Adicionar à rotina"
+    const minutes = new Uint16Array(DAY);
     const paint = (start: number, end: number, code: number) => {
       for (let m = Math.max(0, start); m < Math.min(DAY, end); m += 1) if (!minutes[m]) minutes[m] = code;
     };
@@ -114,7 +131,9 @@ function plannedWeek(schedule: ClassEvent[], routine: Routine, now: Date) {
     const items = buildTodayItems(schedule, routine, todayWeekday(day), toISODate(day));
     for (const item of items) if (item.kind === 'nap') paint(item.start, item.end, 1);
     for (const item of items) {
-      if (item.kind === 'class' || item.kind === 'event' || item.kind === 'block') paint(item.start, item.end, 2);
+      if (item.kind === 'class' || item.kind === 'event' || item.kind === 'block') {
+        paint(item.start, item.end, ownCode.get(item.id) ?? 2);
+      }
     }
     for (const item of items) if (item.kind === 'meal') paint(item.start, item.end, 3);
     for (const item of items) if (item.kind === 'focus') paint(item.start, item.end, 4);
@@ -123,10 +142,21 @@ function plannedWeek(schedule: ClassEvent[], routine: Routine, now: Date) {
       else if (code === 2) totals.classes += 1;
       else if (code === 3) totals.meals += 1;
       else if (code === 4) totals.focus += 1;
-      else totals.free += 1;
+      else if (code >= 10) {
+        totals.custom += 1;
+        ownMinutes[code - 10] += 1;
+      } else totals.free += 1;
     }
   }
-  return totals;
+  return {
+    ...totals,
+    customItems: own.map((item, index) => ({
+      id: item.id,
+      name: item.name,
+      emoji: item.emoji,
+      minutes: ownMinutes[index],
+    })),
+  };
 }
 
 function sleepPerNight(routine: Routine) {
@@ -138,7 +168,12 @@ function sleepPerNight(routine: Routine) {
 export function computeBoard({ items: allItems, events, activities, schedule, routine, now, periodDays }: BoardInput): Board {
   // Sections the student removed from the routine leave the board, history included.
   const removedKinds = new Set(routine.removed.flatMap((part) => PART_ITEM_KINDS[part]));
-  const items = allItems.filter((item) => !removedKinds.has(item.kind));
+  // Items of their own ("Adicionar à rotina") that were removed leave too, history included.
+  const customIds = new Set((routine.custom ?? []).map((item) => `custom-${item.id}`));
+  const items = allItems.filter(
+    (item) =>
+      !removedKinds.has(item.kind) && (!item.itemId.startsWith('custom-') || customIds.has(item.itemId)),
+  );
   const today = toISODate(now);
   const nowMinutes = now.getHours() * 60 + now.getMinutes();
   const periodStart = toISODate(addDays(now, -(periodDays - 1)));
@@ -234,6 +269,16 @@ export function computeBoard({ items: allItems, events, activities, schedule, ro
     const count = countBy(resolved.filter((i) => i.kind === 'meal' && i.sub === meal.kind));
     return { kind: meal.kind, label: meal.label, ratio: ratio(count.done, count.total), skipped: count.skipped };
   });
+  const custom = (routine.custom ?? []).map((own) => {
+    const count = countBy(resolved.filter((i) => i.itemId === `custom-${own.id}`));
+    return {
+      id: own.id,
+      name: own.name,
+      emoji: own.emoji,
+      ratio: ratio(count.done, count.total),
+      skipped: count.skipped,
+    };
+  });
   const naps = countBy(resolved.filter((i) => i.kind === 'nap'));
   const nights = countBy(resolved.filter((i) => i.kind === 'sleep'));
   const rest = {
@@ -255,6 +300,15 @@ export function computeBoard({ items: allItems, events, activities, schedule, ro
     insights.push({
       tone: 'warning',
       text: `Você pulou ${worstMeal.info.inSentence} em ${worstMeal.meal.skipped} de ${worstMeal.meal.ratio.total} dias. Comer na hora ajuda a manter energia e foco.`,
+    });
+  }
+  const worstCustom = custom
+    .filter((own) => own.ratio.total >= MIN_SAMPLES && own.skipped / own.ratio.total >= 0.3)
+    .sort((a, b) => b.skipped / b.ratio.total - a.skipped / a.ratio.total)[0];
+  if (worstCustom) {
+    insights.push({
+      tone: 'info',
+      text: `“${worstCustom.name}” ficou de fora em ${worstCustom.skipped} de ${worstCustom.ratio.total} dias. Vale ver se o horário ainda combina com você.`,
     });
   }
   if (rest.sleep.total >= MIN_SAMPLES && rest.sleep.pct !== null && rest.sleep.pct < 0.6) {
@@ -326,6 +380,7 @@ export function computeBoard({ items: allItems, events, activities, schedule, ro
     deliveries,
     focus,
     classes: { ...ratio(classCount.done, classCount.total), skipped: classCount.skipped },
+    custom,
     meals,
     rest,
     week,

@@ -241,26 +241,29 @@ export function MyBoard() {
         title="Sua próxima semana"
         summary={`${formatHours(board.week.free)} de tempo livre nos próximos 7 dias`}>
         <Text style={styles.muted}>
-          Pela sua rotina e agenda. Tempo livre é o que sobra fora de sono, aulas, refeições e foco.
+          Pela sua rotina e agenda. Tempo livre é o que sobra fora de sono, aulas, refeições, foco e
+          do que você adicionou à rotina.
         </Text>
-        {(
-          [
-            ['🌿 Tempo livre', board.week.free, true],
-            ['🎯 Foco', board.week.focus, showFocus],
-            ['🏫 Aulas e compromissos', board.week.classes, true],
-            ['🍽️ Refeições', board.week.meals, showMeals],
-            ['😴 Sono', board.week.sleep, showSleep],
-          ] as const
-        )
-          .filter(([, , shown]) => shown)
-          .map(([label, minutes]) => (
-            <Meter
-              key={label}
-              label={label}
-              value={formatHours(minutes)}
-              ratio={{ done: minutes, total: weekTotal, pct: minutes / weekTotal }}
-            />
-          ))}
+        <WeekBar
+          total={weekTotal}
+          parts={(
+            [
+              { key: 'free', label: '🌿 Tempo livre', minutes: board.week.free, shown: true },
+              // Each item added to the routine on its own: "🏋️ Academia", "🧠 Terapia"…
+              ...board.week.customItems.map((item, index) => ({
+                key: `custom-${item.id}`,
+                label: `${item.emoji || '📌'} ${item.name}`,
+                minutes: item.minutes,
+                shown: true,
+                color: CUSTOM_COLORS[index % CUSTOM_COLORS.length],
+              })),
+              { key: 'focus', label: '🎯 Foco', minutes: board.week.focus, shown: showFocus },
+              { key: 'classes', label: '🏫 Aulas e compromissos', minutes: board.week.classes, shown: true },
+              { key: 'meals', label: '🍽️ Refeições', minutes: board.week.meals, shown: showMeals },
+              { key: 'sleep', label: '😴 Sono', minutes: board.week.sleep, shown: showSleep },
+            ] as { key: string; label: string; minutes: number; shown: boolean; color?: string }[]
+          ).filter((part) => part.shown)}
+        />
       </Group>
     </Card>
   );
@@ -355,6 +358,101 @@ function Tile({ emoji, label, value, soft }: { emoji: string; label: string; val
 }
 
 /** Single-hue meter: fill = share, track = lighter step of the same blue. */
+/** Each part's color on the week bar (and the dot on its button). */
+const WEEK_COLORS: Record<string, string> = {
+  free: '#2E9E48',
+  focus: '#0AA9B0',
+  classes: colors.primary,
+  meals: '#D9A600',
+  sleep: '#7B6CD9',
+};
+
+/** Colors for the items added to the routine, one each, in turn. */
+const CUSTOM_COLORS = ['#E08A2E', '#D9547A', '#8A6A3F', '#4F8A3A', '#B65CC2', '#3F7FBF'];
+
+/**
+ * The whole week (100%) in one bar; below it, the parts to choose from, one or several. The
+ * chosen parts are marked on the bar side by side, so their shares add up. Starts on
+ * "Tempo livre".
+ */
+function WeekBar({
+  total,
+  parts,
+}: {
+  total: number;
+  parts: readonly { key: string; label: string; minutes: number; color?: string }[];
+}) {
+  const colorOf = (p: { key: string; color?: string }) => p.color ?? WEEK_COLORS[p.key] ?? colors.primary;
+  const [selected, setSelected] = useState<string[]>(['free']);
+  const chosen = parts.filter((p) => selected.includes(p.key));
+  const toggle = (key: string) =>
+    setSelected((keys) => (keys.includes(key) ? keys.filter((k) => k !== key) : [...keys, key]));
+  const shareOf = (minutes: number) => (total ? minutes / total : 0);
+  const percentOf = (minutes: number) => `${Math.round(shareOf(minutes) * 100)}%`;
+  const sum = chosen.reduce((t, p) => t + p.minutes, 0);
+  const title =
+    chosen.length === 0
+      ? 'Escolha uma ou mais partes'
+      : chosen.length === 1
+        ? chosen[0].label
+        : `${chosen.length} partes juntas`;
+  return (
+    <View style={styles.weekBar}>
+      <View
+        accessible
+        accessibilityLabel={
+          chosen.length
+            ? `${chosen.map((p) => `${p.label} ${percentOf(p.minutes)}`).join(', ')}. Total: ${formatHours(sum)}, ${percentOf(sum)} da semana`
+            : 'Nenhuma parte escolhida'
+        }
+        style={styles.meter}>
+        <View style={styles.meterHeader}>
+          <Text style={styles.meterLabel}>{title}</Text>
+          {chosen.length ? (
+            <Text style={styles.meterValue}>
+              {formatHours(sum)} · {percentOf(sum)}
+            </Text>
+          ) : null}
+        </View>
+        <View style={styles.weekTrack}>
+          {chosen.map((p) =>
+            p.minutes > 0 ? (
+              <View
+                key={p.key}
+                style={[
+                  styles.weekFill,
+                  { width: `${Math.min(100, shareOf(p.minutes) * 100)}%`, backgroundColor: colorOf(p) },
+                ]}
+              />
+            ) : null,
+          )}
+        </View>
+        <Text style={styles.meterDetail}>da semana (100% = 7 dias, 168h)</Text>
+      </View>
+      <View style={styles.weekChips}>
+        {parts.map((p) => {
+          const isOn = selected.includes(p.key);
+          return (
+            <Pressable
+              key={p.key}
+              accessibilityRole="checkbox"
+              accessibilityState={{ checked: isOn }}
+              accessibilityLabel={`${p.label}, ${percentOf(p.minutes)} da semana`}
+              onPress={() => toggle(p.key)}
+              style={[styles.periodChip, styles.weekChip, isOn ? styles.periodChipSelected : null]}>
+              <View style={[styles.weekDot, { backgroundColor: isOn ? colorOf(p) : colors.border }]} />
+              <Text style={[styles.periodText, isOn ? styles.periodTextSelected : null]}>
+                {p.label}
+                {isOn ? ` · ${percentOf(p.minutes)}` : ''}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </View>
+    </View>
+  );
+}
+
 function Meter({
   label,
   ratio,
@@ -662,6 +760,34 @@ const styles = StyleSheet.create({
     height: 10,
     borderRadius: 5,
     backgroundColor: colors.primary,
+  },
+  weekBar: {
+    gap: 12,
+  },
+  weekTrack: {
+    flexDirection: 'row',
+    height: 18,
+    borderRadius: 9,
+    backgroundColor: colors.primarySoft,
+    overflow: 'hidden',
+  },
+  weekFill: {
+    height: 18,
+  },
+  weekChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  weekDot: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+  },
+  weekChips: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
   },
   meterDetail: {
     color: colors.muted,

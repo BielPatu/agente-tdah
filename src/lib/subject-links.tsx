@@ -40,7 +40,7 @@ export const LINK_KINDS: Record<
     ],
     example: 'notebook.google.com/notebook/…',
     button: 'Caderno',
-    icon: '📓',
+    icon: '📔',
   },
 };
 

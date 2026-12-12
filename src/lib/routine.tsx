@@ -4,7 +4,20 @@ import { createContext, use, useEffect, useState, type PropsWithChildren } from 
 import { WEEKDAYS, type Weekday } from './schedule-model';
 import { compareTimes } from './time';
 
-export type TimeRange = { id: string; start: string; end: string };
+/**
+ * The Clock app alarm the app created for an item ("Adicionar despertador"), so it can be
+ * replaced when the item's time or days change, and forgotten when removed.
+ */
+export type SavedAlarm = { time: string; days: Weekday[] };
+
+export type TimeRange = {
+  id: string;
+  start: string;
+  end: string;
+  /** Chosen emoji; none = the section's (💤 sleep, ⏳ focus, 📌 other parts). */
+  emoji?: string;
+  alarm?: SavedAlarm;
+};
 
 export type SleepPeriod = TimeRange & {
   /** "night" is the main sleep (always present); "nap" periods can be added/removed. */
@@ -21,7 +34,21 @@ export type Meal = {
   time: string;
   /** Optional; hidden everywhere when empty. */
   description: string;
+  /** Chosen emoji; none = ☀️ 🥗 🍳 or 🍎. */
+  emoji?: string;
+  alarm?: SavedAlarm;
 };
+
+/**
+ * A focus period, on chosen weekdays: several a day can alternate with the rest of the day
+ * (07:00–08:00, 15:00–16:00, 17:00–19:00). Saved before weekdays existed = every day.
+ */
+export type FocusPeriod = TimeRange & { weekdays?: Weekday[] };
+
+/** Whether a focus period happens on that weekday. */
+export function focusOnDay(period: FocusPeriod, weekday: Weekday) {
+  return !period.weekdays || period.weekdays.includes(weekday);
+}
 
 /** A routine part the student names themselves (work, internship, gym…), on chosen weekdays. */
 export type RoutineBlock = TimeRange & {
@@ -29,15 +56,23 @@ export type RoutineBlock = TimeRange & {
   weekdays: Weekday[];
 };
 
-/** The sections of the routine; each comes by default and can be removed as a whole. */
+/**
+ * The sections of the routine; each comes by default and can be removed as a whole, except
+ * "Outros compromissos" (blocks), which always stays.
+ */
 export type RoutinePart = 'sleep' | 'meals' | 'focus' | 'blocks';
 
 export type Routine = {
   sleep: SleepPeriod[];
   meals: Meal[];
-  focus: TimeRange[];
+  focus: FocusPeriod[];
   /** Other parts of the routine, e.g. "Trabalho" Mon–Fri 09:00–18:00. */
   blocks: RoutineBlock[];
+  /**
+   * Items added with "Adicionar à rotina" (Academia, Terapia…): each one is a card of its own in
+   * Rotina, apart from the sections above. Shown on Hoje like the commitments.
+   */
+  custom: RoutineBlock[];
   /** Sections the student removed: hidden in Rotina, Hoje, reminders and the board. */
   removed: RoutinePart[];
   muted: boolean;
@@ -51,12 +86,16 @@ export const PART_ITEM_KINDS: Record<RoutinePart, string[]> = {
   blocks: ['block'],
 };
 
+/** Sections that can leave the routine; "Outros compromissos" can't. */
+export const REMOVABLE_PARTS: RoutinePart[] = ['sleep', 'meals', 'focus'];
+
 export function hasPart(routine: Routine, part: RoutinePart) {
   return !routine.removed.includes(part);
 }
 
 /** Takes a whole section out: its items go away and it stays out until restored. */
 export function removePart(routine: Routine, part: RoutinePart): Routine {
+  if (!REMOVABLE_PARTS.includes(part)) return routine;
   return {
     ...routine,
     [part]: [],
@@ -73,36 +112,34 @@ export function restorePart(routine: Routine, part: RoutinePart): Routine {
   };
 }
 
-/** Ready-made names offered when adding a routine part. */
-export const BLOCK_SUGGESTIONS = ['Trabalho', 'Estágio', 'Academia', 'Curso', 'Terapia'];
-
 export const DEFAULT_ROUTINE: Routine = {
   sleep: [{ id: 'night', kind: 'night', start: '22:30', end: '07:00' }],
   meals: [
     {
       id: 'breakfast',
       kind: 'breakfast',
-      name: 'Acorda, vida ☀️',
+      name: 'Café da manhã',
       time: '07:00',
       description: 'Levanta, toma um banhozinho, se alimente!',
     },
     {
       id: 'lunch',
       kind: 'lunch',
-      name: 'Almoço 😛',
+      name: 'Almoço',
       time: '12:00',
       description: 'Não se esqueça de se alimentar!',
     },
     {
       id: 'dinner',
       kind: 'dinner',
-      name: 'Hora de Jantar 😍',
+      name: 'Jantar',
       time: '18:00',
       description: 'Não se esqueça de se alimentar!',
     },
   ],
   focus: [{ id: 'focus-1', start: '14:00', end: '16:00' }],
   blocks: [],
+  custom: [],
   removed: [],
   muted: false,
 };
@@ -114,13 +151,22 @@ const OLD_DEFAULT_MEALS: Record<string, { name: string; time: string }> = {
   dinner: { name: 'Jantar', time: '19:00' },
 };
 
+/** Titles of the previous defaults (the emoji now has its own place): kept only if renamed. */
+const PREVIOUS_DEFAULT_NAMES: Record<string, string> = {
+  breakfast: 'Acorda, vida ☀️',
+  lunch: 'Almoço 😛',
+  dinner: 'Hora de Jantar 😍',
+};
+
 /** Untouched old default meals get the current default title, time and description. */
 function upgradeDefaultMeal(meal: Meal): Meal {
   const old = OLD_DEFAULT_MEALS[meal.kind];
   const current = DEFAULT_ROUTINE.meals.find((m) => m.kind === meal.kind);
   if (!old || !current) return meal;
   const untouched = meal.name === old.name && meal.time === old.time && !meal.description;
-  return untouched ? { ...current, id: meal.id } : meal;
+  if (untouched) return { ...current, id: meal.id };
+  // Default title of the last version: the current one, the rest as the student left it.
+  return meal.name === PREVIOUS_DEFAULT_NAMES[meal.kind] ? { ...meal, name: current.name } : meal;
 }
 
 export function newId(prefix: string) {
@@ -170,10 +216,12 @@ function normalizeRoutine(saved: Partial<Routine> | LegacyRoutine): Routine {
       : DEFAULT_ROUTINE.focus;
 
   const blocks = 'blocks' in saved && Array.isArray(saved.blocks) ? saved.blocks : [];
+  const custom = 'custom' in saved && Array.isArray(saved.custom) ? saved.custom : [];
 
   const removed = 'removed' in saved && Array.isArray(saved.removed) ? saved.removed : [];
-  // A removed section has no items, whatever was saved.
-  const routine: Routine = { sleep, meals, focus, blocks, removed: [], muted: saved.muted ?? DEFAULT_ROUTINE.muted };
+  // A removed section has no items, whatever was saved. "Outros compromissos" removed by an
+  // older version comes back (removePart ignores it).
+  const routine: Routine = { sleep, meals, focus, blocks, custom, removed: [], muted: saved.muted ?? DEFAULT_ROUTINE.muted };
   return removed.reduce(removePart, routine);
 }
 

@@ -139,3 +139,38 @@ export async function loadBehavior(db: SQLiteDatabase, sinceDay: string) {
   }));
   return { items, events };
 }
+
+/**
+ * The first day the app has anything recorded ("YYYY-MM-DD"): the plan of a day or something
+ * the student did. Hoje's day browser doesn't go back further. Null = nothing yet.
+ */
+export async function firstRecordedDay(db: SQLiteDatabase) {
+  const row = await db.getFirstAsync<{ day: string | null }>(
+    `SELECT MIN(day) AS day FROM (
+       SELECT MIN(day) AS day FROM day_items
+       UNION ALL
+       SELECT MIN(substr(at, 1, 10)) AS day FROM behavior_log
+     )`,
+  );
+  return row?.day ?? null;
+}
+
+/** What one day had, in time order (for Hoje's day browser). */
+export async function loadDayItems(db: SQLiteDatabase, day: string) {
+  const rows = await db.getAllAsync<DayItemRow>(
+    'SELECT * FROM day_items WHERE day = ? ORDER BY start_min, end_min',
+    [day],
+  );
+  return rows.map(
+    (row): DayItemRecord => ({
+      day: row.day,
+      itemId: row.item_id,
+      kind: row.kind as TodayItemKind,
+      sub: row.sub ?? undefined,
+      title: row.title,
+      start: row.start_min,
+      end: row.end_min,
+      status: row.status as DayItemStatus,
+    }),
+  );
+}

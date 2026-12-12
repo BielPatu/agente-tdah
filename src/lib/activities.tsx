@@ -13,9 +13,28 @@ export type Activity = {
   priority: Priority;
   details: string;
   completed: boolean;
+  /** ISO time it was marked done (for the history); cleared when reopened. */
+  completedAt?: string;
   /** Class or agenda event it belongs to (a title from the agenda), if any. */
   subject?: string;
+  /** Links added to it (statement, material, delivery page…). */
+  links?: string[];
+  /** Chosen emoji; none = 📋. */
+  emoji?: string;
+  /**
+   * A stretch of free time the student set aside for it (created from a "vago" in Hoje):
+   * shown in Hoje as the activity's own block, and no longer free for anything else.
+   */
+  reserved?: ReservedSlot;
 };
+
+/** "YYYY-MM-DD" and "HH:MM" times. */
+export type ReservedSlot = { date: string; start: string; end: string };
+
+/** Hoje's item id for an activity's reserved time. */
+export function reservedItemId(activityId: string) {
+  return `reserved-${activityId}`;
+}
 
 export type ActivityInput = Omit<Activity, 'id' | 'completed'>;
 
@@ -82,7 +101,16 @@ export function ActivitiesProvider({ children }: PropsWithChildren) {
         ...current,
       ]),
     updateActivity: (id, patch) =>
-      update((current) => current.map((item) => (item.id === id ? { ...item, ...patch } : item))),
+      update((current) =>
+        current.map((item) => {
+          if (item.id !== id) return item;
+          const next = { ...item, ...patch };
+          // Marked done now: remember when; reopened: forget it.
+          if (patch.completed === true && !item.completed) next.completedAt = new Date().toISOString();
+          if (patch.completed === false) delete next.completedAt;
+          return next;
+        }),
+      ),
     removeActivity: (id) => update((current) => current.filter((item) => item.id !== id)),
     upsertActivities: (incoming, merge) =>
       update((current) => {

@@ -9,6 +9,9 @@
       "@/assets/*": [
         "./assets/*"
       ],
+      "atente-alarm": [
+        "./modules/atente-alarm/src"
+      ],
       "atente-scanner": [
         "./modules/atente-scanner/src"
       ]

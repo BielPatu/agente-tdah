@@ -162,6 +162,76 @@ function PickerField({
   );
 }
 
+/**
+ * Just the system calendar, opened right away (no field): Android's dialog, or on iOS an
+ * inline calendar in a sheet with "Confirmar". Closes itself after a pick or a cancel.
+ */
+export function CalendarDialog({
+  title,
+  value,
+  minimumDate,
+  maximumDate,
+  onPick,
+  onClose,
+}: {
+  title: string;
+  value: Date;
+  minimumDate?: Date;
+  maximumDate?: Date;
+  onPick: (date: Date) => void;
+  onClose: () => void;
+}) {
+  const [draft, setDraft] = useState<Date>(value);
+  if (Platform.OS === 'android') {
+    return (
+      <DateTimePicker
+        value={value}
+        mode="date"
+        presentation="dialog"
+        minimumDate={minimumDate}
+        maximumDate={maximumDate}
+        accentColor={colors.primary}
+        onValueChange={(_, date) => {
+          onClose();
+          onPick(date);
+        }}
+        onDismiss={onClose}
+      />
+    );
+  }
+  if (Platform.OS !== 'ios') return null;
+  return (
+    <Modal transparent animationType="fade" visible onRequestClose={onClose}>
+      <View style={styles.backdrop}>
+        <Pressable style={StyleSheet.absoluteFill} onPress={onClose} accessibilityLabel="Fechar" />
+        <View style={styles.sheet} accessibilityViewIsModal>
+          <Text accessibilityRole="header" style={styles.sheetTitle}>
+            {title}
+          </Text>
+          <DateTimePicker
+            value={draft}
+            mode="date"
+            display="inline"
+            locale="pt_BR"
+            minimumDate={minimumDate}
+            maximumDate={maximumDate}
+            accentColor={colors.primary}
+            onValueChange={(_, date) => setDraft(date)}
+          />
+          <ActionButton
+            label="Confirmar"
+            onPress={() => {
+              onClose();
+              onPick(draft);
+            }}
+          />
+          <ActionButton label="Cancelar" variant="quiet" onPress={onClose} />
+        </View>
+      </View>
+    </Modal>
+  );
+}
+
 /** A day picked from the calendar. Reads and writes "dd/mm/aaaa". */
 export function DateField({
   label,

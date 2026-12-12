@@ -3,6 +3,8 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { Card, colors } from '@/components/mvp-ui';
 import { SubjectLinkButtons } from '@/components/subject-link-buttons';
+import { LinkedText } from '@/components/linked-text';
+import { emojiOr } from '@/lib/emoji';
 import { useActivities, type Activity, type Priority } from '@/lib/activities';
 import { formatDeadline, formatDueInput, toISODate } from '@/lib/dates';
 import { deadlineOf } from '@/lib/focus-time';
@@ -27,6 +29,8 @@ type Discipline = {
   slots: ClassEvent[];
   rooms: string[];
   professors: string[];
+  /** Chosen for the subject, if any. */
+  emoji?: string;
   pending: Activity[];
   done: number;
 };
@@ -68,6 +72,7 @@ function buildDisciplines(events: ClassEvent[], activities: Activity[]): Discipl
         key,
         name,
         isEvent: sorted.length > 0 && sorted.every((slot) => slot.date),
+        emoji: sorted.find((slot) => slot.emoji)?.emoji,
         slots: sorted,
         rooms: unique(sorted.map((slot) => slot.location)),
         professors: unique(sorted.map((slot) => slot.professor)),
@@ -152,6 +157,8 @@ function DisciplineCard({
   onEditSlot: (event: ClassEvent) => void;
 }) {
   const [open, setOpen] = useState(false);
+  // Several times: the pencil first asks which one to edit.
+  const [choosing, setChoosing] = useState(false);
   const links = useSubjectLinks().linksFor(discipline.name);
   const hasLinks = !!(links.classroom || links.notebook);
   const days = unique(
@@ -175,10 +182,13 @@ function DisciplineCard({
         accessibilityState={{ expanded: open }}
         accessibilityLabel={`${discipline.name}. ${summary}`}
         accessibilityHint={open ? 'Toque para recolher' : 'Toque para ver detalhes'}
-        onPress={() => setOpen((value) => !value)}
+        onPress={() => {
+          setOpen((value) => !value);
+          setChoosing(false);
+        }}
         style={({ pressed }) => [styles.header, pressed ? styles.pressed : null]}>
         <View style={styles.icon}>
-          <Text style={styles.iconText}>{discipline.isEvent ? '📅' : '📘'}</Text>
+          <Text style={styles.iconText}>{emojiOr(discipline.emoji, discipline.isEvent ? 'event' : 'subject')}</Text>
         </View>
         <View style={styles.headerCopy}>
           <Text style={styles.name}>{discipline.name}</Text>
@@ -199,14 +209,6 @@ function DisciplineCard({
                     {slot.everyOtherWeekFrom ? ' · a cada 15 dias' : ''}
                     {slot.location ? ` · ${slot.location}` : ''}
                   </Text>
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={`Editar horário de ${discipline.name}: ${slot.start} a ${slot.end}`}
-                    hitSlop={6}
-                    onPress={() => onEditSlot(slot)}
-                    style={({ pressed }) => [styles.editButton, pressed ? styles.pressed : null]}>
-                    <Text style={styles.editButtonText}>✎ Editar</Text>
-                  </Pressable>
                 </View>
               ))}
             </Block>
@@ -220,7 +222,7 @@ function DisciplineCard({
 
           {discipline.rooms.length ? (
             <Block title={discipline.rooms.length === 1 ? 'Sala' : 'Salas'}>
-              <Text style={styles.line}>{discipline.rooms.join(', ')}</Text>
+              <LinkedText style={styles.line}>{discipline.rooms.join(', ')}</LinkedText>
             </Block>
           ) : null}
 
@@ -245,21 +247,47 @@ function DisciplineCard({
             ) : null}
           </Block>
 
-          <Block title="Links da turma">
-            {hasLinks ? (
+          {hasLinks ? (
+            <Block title="Links da turma">
               <SubjectLinkButtons subject={discipline.name} />
-            ) : (
-              <Text style={styles.muted}>Nenhum link da turma ou do caderno ainda.</Text>
-            )}
-            {discipline.slots.length ? (
-              <Pressable
-                accessibilityRole="button"
-                hitSlop={6}
-                onPress={() => onEditSlot(discipline.slots[0])}>
-                <Text style={styles.link}>{hasLinks ? 'Editar links' : 'Adicionar links'}</Text>
-              </Pressable>
-            ) : null}
-          </Block>
+            </Block>
+          ) : null}
+        </View>
+      ) : null}
+
+      {/* Editing: a small pencil at the bottom right of the card. */}
+      {open && discipline.slots.length ? (
+        <View style={styles.footer}>
+          {choosing ? (
+            <View style={styles.chooser}>
+              <Text style={styles.muted}>Qual horário editar?</Text>
+              {discipline.slots.map((slot) => (
+                <Pressable
+                  key={slot.id}
+                  accessibilityRole="button"
+                  onPress={() => {
+                    setChoosing(false);
+                    onEditSlot(slot);
+                  }}
+                  style={({ pressed }) => [styles.chooserOption, pressed ? styles.pressed : null]}>
+                  <Text style={styles.chooserText}>
+                    {slot.date ? formatDueInput(slot.date).slice(0, 5) : SHORT_WEEKDAY_LABELS[slot.weekday]} ·{' '}
+                    {slot.start}–{slot.end}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+          ) : null}
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={choosing ? 'Fechar a escolha de horário' : `Editar ${discipline.name}`}
+            hitSlop={8}
+            onPress={() =>
+              discipline.slots.length === 1 ? onEditSlot(discipline.slots[0]) : setChoosing((value) => !value)
+            }
+            style={({ pressed }) => [styles.pencil, choosing ? styles.pencilOn : null, pressed ? styles.pressed : null]}>
+            <Text style={[styles.pencilText, choosing ? styles.pencilTextOn : null]}>{choosing ? '✕' : '✎'}</Text>
+          </Pressable>
         </View>
       ) : null}
     </Card>
@@ -366,22 +394,49 @@ const styles = StyleSheet.create({
   slotText: {
     flex: 1,
   },
-  editButton: {
-    minHeight: 34,
+  footer: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    justifyContent: 'flex-end',
+    gap: 10,
+    marginTop: -8,
+  },
+  chooser: {
+    flex: 1,
+    gap: 6,
+  },
+  chooserOption: {
+    minHeight: 40,
     justifyContent: 'center',
-    paddingHorizontal: 10,
+    paddingHorizontal: 12,
     borderRadius: 10,
     backgroundColor: colors.primarySoft,
   },
-  editButtonText: {
-    color: colors.primary,
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  link: {
+  chooserText: {
     color: colors.primary,
     fontSize: 14,
     fontWeight: '700',
-    paddingVertical: 4,
+  },
+  pencil: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+  },
+  pencilOn: {
+    borderColor: colors.primary,
+    backgroundColor: colors.primarySoft,
+  },
+  pencilText: {
+    color: colors.primary,
+    fontSize: 16,
+    fontWeight: '800',
+  },
+  pencilTextOn: {
+    fontSize: 14,
   },
 });

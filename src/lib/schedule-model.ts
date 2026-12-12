@@ -50,6 +50,11 @@ export type ClassEvent = {
    * happens 14, 28… days before and after. Kept apart from the event row, like cancellations.
    */
   everyOtherWeekFrom?: string;
+  /**
+   * Emoji of the subject (every class with this name shares it; none = 📓). Kept apart from
+   * the event row, like cancellations. Calendar events turned into one-offs carry their own.
+   */
+  emoji?: string;
 };
 
 const WEEK_MS = 7 * 86_400_000;

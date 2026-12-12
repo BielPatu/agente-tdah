@@ -1,17 +1,34 @@
-import { useEffect, useMemo, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  KeyboardAvoidingView,
+  Modal,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+  type ScrollViewInstance,
+} from 'react-native';
+import { router } from 'expo-router';
+
+import { ActivityForm, type ActivityDefaults } from '@/components/activity-form';
+import { useKeepFocusedInputVisible } from '@/components/keyboard';
+import { DayNavigator, OtherDay, useFirstDay } from '@/components/day-browser';
 
 import { AppLogo, colors, Screen } from '@/components/mvp-ui';
 import { SubjectLinkButtons } from '@/components/subject-link-buttons';
-import { useActivities, type Activity } from '@/lib/activities';
+import { LinkButtons, LinkedText } from '@/components/linked-text';
+import { reservedItemId, useActivities, type Activity } from '@/lib/activities';
+import { useBusyEvents } from '@/lib/agenda-events';
+import { emojiOr } from '@/lib/emoji';
 import { formatDeadline, toISODate } from '@/lib/dates';
-import { planFocus, suggestionsIn, type FocusSuggestion } from '@/lib/focus-plan';
-import { deadlineOf, formatFocus } from '@/lib/focus-time';
-import { compareTimes } from '@/lib/time';
+import { planFocus, type FocusSuggestion } from '@/lib/focus-plan';
+import { deadlineOf } from '@/lib/focus-time';
+import { compareTimes, toMinutes } from '@/lib/time';
 import { useDayProgress, type RemovedItem } from '@/lib/day-progress';
 import { useProfile } from '@/lib/profile';
 import { useRoutine } from '@/lib/routine';
-import { todayWeekday, useSchedule } from '@/lib/schedule';
+import { todayWeekday } from '@/lib/schedule';
 import {
   bedtimeOf,
   buildTodayItems,
@@ -41,9 +58,16 @@ function greeting(hour: number) {
   return 'Boa noite';
 }
 
+/** "09:00 – 10:00", or just "06:00" for a reminder without an end. */
+function rangeLabel(item: TodayItem, separator = ' – ') {
+  return item.end > item.start
+    ? `${formatMinutes(item.start)}${separator}${formatMinutes(item.end)}`
+    : formatMinutes(item.start);
+}
+
 function relativeLabel(item: TodayItem, now: number) {
   if (item.start <= now) {
-    return `Agora · até ${formatMinutes(item.end)}`;
+    return item.end > item.start ? `Agora · até ${formatMinutes(item.end)}` : `Agora · ${formatMinutes(item.start)}`;
   }
   const diff = item.start - now;
   if (diff < 60) return `Próximo · em ${diff} min`;
@@ -64,7 +88,8 @@ function useNow() {
 
 export default function WelcomeScreen() {
   const { firstName } = useProfile();
-  const { events } = useSchedule();
+  // Classes plus the calendar's timed events: both take up the day.
+  const events = useBusyEvents();
   const { routine } = useRoutine();
   const { activities, updateActivity } = useActivities();
   const progress = useDayProgress();
@@ -82,11 +107,19 @@ export default function WelcomeScreen() {
     [activities, events, routine, isDismissed],
   );
   const allItems = [
-    ...buildTodayItems(events, routine, todayWeekday(now), todayISO).map((item) =>
-      item.kind === 'focus' ? withSuggestions(item, focusPlan, activities, todayISO) : item,
+    ...buildTodayItems(events, routine, todayWeekday(now), todayISO).flatMap((item) =>
+      item.kind === 'focus' ? splitFocusPeriod(item, focusPlan, activities, todayISO) : [item],
     ),
     ...freeTimePlanItems(focusPlan, activities, todayISO),
+    ...reservedItems(activities, todayISO),
   ].sort((a, b) => a.start - b.start || a.end - b.end);
+  // A "vago" whose pencil was tapped: the new-activity window, with that time reserved.
+  const [fillingGap, setFillingGap] = useState<FreeGap | null>(null);
+  // "<  <<  outros dias  >>  >": another day shown in place of today (null = today).
+  const [pickedDay, setPickedDay] = useState<string | null>(null);
+  const shownDay = pickedDay ?? todayISO;
+  const isOtherDay = shownDay !== todayISO;
+  const firstDay = useFirstDay(todayISO);
   const items = allItems.filter((item) => !progress.isDismissed(item.id));
   // What was removed, listed on request; each one comes back only when restored, and is
   // erased for good 24 h after its deadline.
@@ -95,7 +128,7 @@ export default function WelcomeScreen() {
     progress.dismiss(item.id, {
       label: KIND_STYLE[item.kind].label,
       title: item.title,
-      when: `${formatMinutes(item.start)} – ${formatMinutes(item.end)}`,
+      when: rangeLabel(item),
       deadline: new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, item.end),
     });
   const removeDelivery = (activity: Activity) =>
@@ -109,10 +142,17 @@ export default function WelcomeScreen() {
     items.filter((item) => !progress.isCompleted(item.id)),
     nowMinutes,
   );
+  // Not done and past the deadline (today's included once its time passes): their own list.
+  const overdue = activities
+    .filter((activity) => !activity.completed && deadlineOf(activity) < now)
+    .sort((a, b) => deadlineOf(a).getTime() - deadlineOf(b).getTime());
+  const overdueIds = new Set(overdue.map((activity) => activity.id));
   const dueToday = activities
     .filter(
       (activity) =>
-        activity.dueDate === todayISO && !progress.isDismissed(activityItemId(activity)),
+        activity.dueDate === todayISO &&
+        !overdueIds.has(activity.id) &&
+        !progress.isDismissed(activityItemId(activity)),
     )
     .sort(
       (a, b) =>
@@ -124,7 +164,7 @@ export default function WelcomeScreen() {
     day: 'numeric',
     month: 'long',
   });
-  const hasAnything = items.length > 0 || dueToday.length > 0;
+  const hasAnything = items.length > 0 || dueToday.length > 0 || overdue.length > 0;
   // The day's items with the free stretches between them, in time order.
   const rows: ({ type: 'item'; item: TodayItem } | { type: 'free'; gap: FreeGap })[] = [
     ...items.map((item) => ({ type: 'item' as const, item })),
@@ -148,13 +188,42 @@ export default function WelcomeScreen() {
           </Text>
         </View>
         <Text style={styles.subtitle}>
-          {highlighted || dueToday.some((activity) => !activity.completed)
+          {highlighted || overdue.length > 0 || dueToday.some((activity) => !activity.completed)
             ? 'Aqui está o seu dia, um passo de cada vez.'
             : hasAnything
               ? 'Tudo certo por hoje. Hora de descansar.'
               : 'Nada marcado para hoje. Um dia com espaço livre.'}
         </Text>
       </View>
+
+      {isOtherDay ? (
+        <OtherDay day={shownDay} today={todayISO} onBackToToday={() => setPickedDay(null)} />
+      ) : (
+      <>
+      {overdue.length > 0 ? (
+        <View style={[styles.section, styles.overdueSection]}>
+          <Text accessibilityRole="header" style={[styles.sectionTitle, styles.overdueTitle]}>
+            ⏰ {overdue.length === 1 ? 'Atividade atrasada' : `${overdue.length} atividades atrasadas`}
+          </Text>
+          <Text style={styles.overdueHint}>
+            Sem culpa: conclua, ou ajuste o prazo se ainda dá para fazer.
+          </Text>
+          {overdue.map((activity) => (
+            <DueActivityCard
+              key={activity.id}
+              activity={activity}
+              overdueLabel={`venceu ${formatDeadline(activity.dueDate, activity.dueTime, now).toLowerCase()}`}
+              onToggleCompleted={() => updateActivity(activity.id, { completed: true })}
+            />
+          ))}
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => router.navigate('/explore')}
+            style={({ pressed }) => [styles.overdueLink, pressed ? styles.pressed : null]}>
+            <Text style={styles.overdueLinkText}>Ajustar prazos em Atividades →</Text>
+          </Pressable>
+        </View>
+      ) : null}
 
       {dueToday.length > 0 ? (
         <View style={styles.section}>
@@ -176,7 +245,7 @@ export default function WelcomeScreen() {
 
       {items.length > 0 ? (
         <View style={styles.section}>
-          {dueToday.length > 0 ? (
+          {dueToday.length > 0 || overdue.length > 0 ? (
             <Text accessibilityRole="header" style={styles.sectionTitle}>
               Sua agenda
             </Text>
@@ -189,6 +258,7 @@ export default function WelcomeScreen() {
                   gap={row.gap}
                   now={nowMinutes}
                   isLast={index === rows.length - 1}
+                  onEdit={() => setFillingGap(row.gap)}
                 />
               ) : (
                 <TimelineRow
@@ -235,7 +305,44 @@ export default function WelcomeScreen() {
         </View>
       ) : null}
 
+      </>
+      )}
+
+      {/* Below the day's information: "«  ‹  outros dias  ›  »". */}
+      <DayNavigator
+        day={shownDay}
+        firstDay={firstDay}
+        onChange={(day) => setPickedDay(day === todayISO ? null : day)}
+      />
+
       <Text style={styles.footerNote}>Um dia de cada vez. Seu ritmo é o certo.</Text>
+      {fillingGap ? (
+        <ActivitySheet
+          defaults={{
+            due: todayISO,
+            reserved: {
+              date: todayISO,
+              // A "vago" happening now starts now (next 5 minutes), not in the past.
+              start: formatMinutes(
+                Math.max(fillingGap.start, Math.min(fillingGap.end - 5, Math.ceil(nowMinutes / 5) * 5)),
+              ),
+              end: formatMinutes(fillingGap.end),
+            },
+          }}
+          activities={activities}
+          onPick={(activity) => {
+            const start = Math.max(
+              fillingGap.start,
+              Math.min(fillingGap.end - 5, Math.ceil(nowMinutes / 5) * 5),
+            );
+            updateActivity(activity.id, {
+              reserved: { date: todayISO, start: formatMinutes(start), end: formatMinutes(fillingGap.end) },
+            });
+            setFillingGap(null);
+          }}
+          onClose={() => setFillingGap(null)}
+        />
+      ) : null}
     </Screen>
   );
 }
@@ -291,7 +398,8 @@ function ItemActions({
   isCompleted: boolean;
   onStrong?: boolean;
   onToggleCompleted: () => void;
-  onDismiss: () => void;
+  /** The ✕ ("remove from today"); none = no ✕. */
+  onDismiss?: () => void;
 }) {
   return (
     <View style={styles.actions}>
@@ -309,18 +417,20 @@ function ItemActions({
         ]}>
         <Text style={[styles.checkIcon, isCompleted ? styles.checkIconDone : null]}>✓</Text>
       </Pressable>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={`Remover ${title} de hoje`}
-        hitSlop={4}
-        onPress={onDismiss}
-        style={({ pressed }) => [
-          styles.roundButton,
-          onStrong ? styles.roundButtonOnStrong : null,
-          pressed ? styles.pressed : null,
-        ]}>
-        <Text style={styles.closeIcon}>✕</Text>
-      </Pressable>
+      {onDismiss ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`Remover ${title} de hoje`}
+          hitSlop={4}
+          onPress={onDismiss}
+          style={({ pressed }) => [
+            styles.roundButton,
+            onStrong ? styles.roundButtonOnStrong : null,
+            pressed ? styles.pressed : null,
+          ]}>
+          <Text style={styles.closeIcon}>✕</Text>
+        </Pressable>
+      ) : null}
     </View>
   );
 }
@@ -339,12 +449,15 @@ const PRIORITY_STYLE: Record<
 /** Closed: just the name (and time). Opened: priority, details and the ✓ / ✕ buttons. */
 function DueActivityCard({
   activity,
+  overdueLabel,
   onToggleCompleted,
   onDismiss,
 }: {
   activity: Activity;
+  /** Late: "venceu ontem às 18:00", shown in place of "até HH:MM". */
+  overdueLabel?: string;
   onToggleCompleted: () => void;
-  onDismiss: () => void;
+  onDismiss?: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const tone = PRIORITY_STYLE[activity.priority];
@@ -358,16 +471,22 @@ function DueActivityCard({
       <Pressable
         accessibilityRole="button"
         accessibilityState={{ expanded: open }}
-        accessibilityLabel={`${activity.name}, prioridade ${activity.priority.toLowerCase()}${activity.dueTime ? `, até ${activity.dueTime}` : ''}${activity.completed ? ', concluída' : ''}`}
+        accessibilityLabel={`${activity.name}, prioridade ${activity.priority.toLowerCase()}${overdueLabel ? `, atrasada, ${overdueLabel}` : activity.dueTime ? `, até ${activity.dueTime}` : ''}${activity.completed ? ', concluída' : ''}`}
         accessibilityHint={open ? 'Toque para recolher' : 'Toque para ver detalhes'}
         onPress={() => setOpen((value) => !value)}
         style={({ pressed }) => [styles.dueHeader, pressed ? styles.pressed : null]}>
         <Text
           style={[styles.dueName, activity.completed ? styles.strike : null]}
           numberOfLines={open ? undefined : 1}>
-          {activity.name}
+          {emojiOr(activity.emoji, 'activity')} {activity.name}
         </Text>
-        {activity.dueTime ? <Text style={styles.dueTime}>até {activity.dueTime}</Text> : null}
+        {overdueLabel ? (
+          <Text style={[styles.dueTime, styles.overdueTime]} numberOfLines={1}>
+            {overdueLabel}
+          </Text>
+        ) : activity.dueTime ? (
+          <Text style={styles.dueTime}>até {activity.dueTime}</Text>
+        ) : null}
         <Text style={styles.dueChevron}>{open ? '▴' : '▾'}</Text>
       </Pressable>
       {open ? (
@@ -377,7 +496,8 @@ function DueActivityCard({
               <Text style={styles.priorityPillText}>Prioridade {activity.priority.toLowerCase()}</Text>
             </View>
             {activity.subject ? <Text style={styles.detail}>📘 {activity.subject}</Text> : null}
-            {activity.details ? <Text style={styles.detail}>{activity.details}</Text> : null}
+            {activity.details ? <LinkedText style={styles.detail}>{activity.details}</LinkedText> : null}
+            <LinkButtons links={activity.links} />
             <SubjectLinkButtons subject={activity.subject} />
           </View>
           <ItemActions
@@ -392,21 +512,48 @@ function DueActivityCard({
   );
 }
 
-/** A routine focus period, described with the activities the plan suggests for it. */
-function withSuggestions(
+/**
+ * A routine focus period on the timeline. With activities planned in it, each one gets its own
+ * card (its name, "Tempo de foco") for its part of the period; what's left keeps the period's
+ * card. Without activities, the period stays as it is ("Período de foco").
+ */
+function splitFocusPeriod(
   item: TodayItem,
   plan: Map<string, FocusSuggestion>,
   activities: Activity[],
   todayISO: string,
-): TodayItem {
-  const suggested = suggestionsIn(plan, activities, todayISO, item.start, item.end);
-  if (!suggested.length) return item;
-  return {
-    ...item,
-    detail: `Sugestão: ${suggested
-      .map(({ activity, minutes }) => `${activity.name} (${formatFocus(minutes)})`)
-      .join(' · ')}`,
-  };
+): TodayItem[] {
+  const parts: TodayItem[] = [];
+  for (const activity of activities) {
+    for (const slot of plan.get(activity.id)?.slots ?? []) {
+      if (!slot.inFocus || slot.date !== todayISO) continue;
+      const start = Math.max(slot.start, item.start);
+      const end = Math.min(slot.end, item.end);
+      if (end <= start) continue;
+      parts.push({
+        id: `${item.id}-${activity.id}-${start}`,
+        kind: 'focus',
+        title: activity.name,
+        emoji: emojiOr(activity.emoji, 'activity'),
+        detail: 'Tempo de foco',
+        start,
+        end,
+        priority: activity.priority,
+      });
+    }
+  }
+  if (!parts.length) return [item];
+  parts.sort((a, b) => a.start - b.start);
+
+  // The stretches of the period no activity took (e.g. the part already gone).
+  const rest: TodayItem[] = [];
+  let cursor = item.start;
+  for (const part of parts) {
+    if (part.start - cursor >= 5) rest.push({ ...item, id: `${item.id}-rest-${cursor}`, start: cursor, end: part.start });
+    cursor = Math.max(cursor, part.end);
+  }
+  if (item.end - cursor >= 5) rest.push({ ...item, id: `${item.id}-rest-${cursor}`, start: cursor, end: item.end });
+  return [...rest, ...parts];
 }
 
 /** The plan's free-time slots for today (Alta priority), as timeline items. */
@@ -422,7 +569,8 @@ function freeTimePlanItems(
       result.push({
         id: `plan-${activity.id}-${slot.start}`,
         kind: 'focus',
-        title: `🎯 ${activity.name}`,
+        title: activity.name,
+        emoji: emojiOr(activity.emoji, 'activity'),
         detail: `Foco sugerido · prioridade ${activity.priority.toLowerCase()} · entrega ${formatDeadline(activity.dueDate, activity.dueTime).replace(/^\p{Lu}/u, (c) => c.toLowerCase())}`,
         start: slot.start,
         end: slot.end,
@@ -434,7 +582,128 @@ function freeTimePlanItems(
 }
 
 /** A stretch with nothing planned: shown quietly, so the student sees where there's room. */
-function FreeRow({ gap, now, isLast }: { gap: FreeGap; now: number; isLast: boolean }) {
+/** Activities with time reserved today (from a "vago"): their own blocks on the timeline. */
+function reservedItems(activities: Activity[], todayISO: string): TodayItem[] {
+  return activities.flatMap((activity) => {
+    const slot = activity.reserved;
+    if (activity.completed || !slot || slot.date !== todayISO) return [];
+    const start = toMinutes(slot.start);
+    const end = toMinutes(slot.end);
+    if (start === null || end === null || end <= start) return [];
+    return [
+      {
+        id: reservedItemId(activity.id),
+        kind: 'focus' as const,
+        title: activity.name,
+        detail: 'Tempo reservado para esta atividade',
+        start,
+        end,
+        priority: activity.priority,
+        emoji: emojiOr(activity.emoji, 'activity'),
+      },
+    ];
+  });
+}
+
+/**
+ * The window for a "vago": first the activities not done yet, to use this time for one of them,
+ * then "Nova atividade", which shows the new-activity form. Either way the time is reserved for
+ * the activity; new ones show up in Atividades too.
+ */
+function ActivitySheet({
+  defaults,
+  activities,
+  onPick,
+  onClose,
+}: {
+  defaults: ActivityDefaults;
+  activities: Activity[];
+  /** An existing activity was chosen for this time. */
+  onPick: (activity: Activity) => void;
+  onClose: () => void;
+}) {
+  const scrollRef = useRef<ScrollViewInstance>(null);
+  const onScroll = useKeepFocusedInputVisible(scrollRef);
+  const pending = activities
+    .filter((activity) => !activity.completed)
+    .sort((a, b) => a.dueDate.localeCompare(b.dueDate) || compareTimes(a.dueTime ?? '', b.dueTime ?? ''));
+  // Nothing to choose from: straight to the form.
+  const [creating, setCreating] = useState(pending.length === 0);
+  const slot = defaults.reserved;
+  return (
+    <Modal transparent animationType="fade" visible onRequestClose={onClose}>
+      <KeyboardAvoidingView behavior="padding" style={styles.sheetBackdrop}>
+        <Pressable style={StyleSheet.absoluteFill} onPress={onClose} accessibilityLabel="Fechar" />
+        <View style={styles.sheet} accessibilityViewIsModal>
+          <ScrollView
+            ref={scrollRef}
+            onScroll={onScroll}
+            scrollEventThrottle={32}
+            keyboardShouldPersistTaps="handled"
+            contentContainerStyle={styles.sheetContent}>
+            {creating ? (
+              <ActivityForm defaults={defaults} autoFocusName showCancel onClose={onClose} />
+            ) : (
+              <>
+                <Text accessibilityRole="header" style={styles.pickTitle}>
+                  Usar este horário{slot ? ` (${slot.start}–${slot.end})` : ''} para…
+                </Text>
+                {pending.map((activity) => (
+                  <Pressable
+                    key={activity.id}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Reservar este horário para ${activity.name}`}
+                    onPress={() => onPick(activity)}
+                    style={({ pressed }) => [styles.pickRow, pressed ? styles.pickPressed : null]}>
+                    <Text style={styles.pickEmoji}>{emojiOr(activity.emoji, 'activity')}</Text>
+                    <View style={styles.pickCopy}>
+                      <Text style={styles.pickName} numberOfLines={2}>
+                        {activity.name}
+                      </Text>
+                      <Text style={styles.pickMeta} numberOfLines={1}>
+                        {[activity.subject, `📅 ${formatDeadline(activity.dueDate, activity.dueTime)}`]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </Text>
+                      {activity.reserved ? (
+                        <Text style={styles.pickMeta} numberOfLines={1}>
+                          Troca o horário reservado ({activity.reserved.start}–{activity.reserved.end})
+                        </Text>
+                      ) : null}
+                    </View>
+                  </Pressable>
+                ))}
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => setCreating(true)}
+                  style={({ pressed }) => [styles.pickRow, styles.pickNew, pressed ? styles.pickPressed : null]}>
+                  <Text style={styles.pickEmoji}>＋</Text>
+                  <Text style={[styles.pickName, styles.pickNewText]}>Nova atividade</Text>
+                </Pressable>
+                <Pressable accessibilityRole="button" onPress={onClose} style={styles.pickCancel}>
+                  <Text style={styles.pickMeta}>Cancelar</Text>
+                </Pressable>
+              </>
+            )}
+          </ScrollView>
+        </View>
+      </KeyboardAvoidingView>
+    </Modal>
+  );
+}
+
+function FreeRow({
+  gap,
+  now,
+  isLast,
+  onEdit,
+}: {
+  gap: FreeGap;
+  now: number;
+  isLast: boolean;
+  /** The pencil: create an activity for this time. */
+  onEdit: () => void;
+}) {
   const isNow = gap.start <= now && now < gap.end;
   const duration = formatDuration(gap.end - gap.start);
   return (
@@ -454,7 +723,19 @@ function FreeRow({ gap, now, isLast }: { gap: FreeGap; now: number; isLast: bool
             {formatMinutes(gap.start)} – {formatMinutes(gap.end)}
           </Text>
         </View>
-        <Text style={styles.freeTitle}>Período vago · {duration}</Text>
+        <View style={styles.freeBody}>
+          <Text style={[styles.freeTitle, styles.flexOne]}>Período vago · {duration}</Text>
+          {gap.end > now ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`Criar uma atividade para o período vago de ${formatMinutes(gap.start)} a ${formatMinutes(gap.end)}`}
+              hitSlop={8}
+              onPress={onEdit}
+              style={({ pressed }) => [styles.freeEdit, pressed ? styles.pressed : null]}>
+              <Text style={styles.freeEditText}>✎</Text>
+            </Pressable>
+          ) : null}
+        </View>
       </View>
     </View>
   );
@@ -515,7 +796,7 @@ function TimelineRow({
               label,
               kind.label,
               item.title,
-              `${formatMinutes(item.start)} até ${formatMinutes(item.end)}`,
+              rangeLabel(item, ' até '),
               item.detail,
               isCompleted ? 'concluído' : undefined,
             ]
@@ -530,7 +811,7 @@ function TimelineRow({
                 {kind.label.toUpperCase()}
               </Text>
               <Text style={[styles.range, isHighlighted ? styles.onStrong : null]}>
-                {formatMinutes(item.start)} – {formatMinutes(item.end)}
+                {rangeLabel(item)}
               </Text>
             </View>
             <Text
@@ -539,12 +820,15 @@ function TimelineRow({
                 isHighlighted ? [styles.onStrong, styles.itemTitleHighlighted] : null,
                 isCompleted ? styles.strike : null,
               ]}>
+              {item.emoji ? `${item.emoji} ` : ''}
               {item.title}
             </Text>
             {item.detail ? (
-              <Text style={[styles.detail, isHighlighted ? styles.onStrongMuted : null]}>
+              <LinkedText
+                style={[styles.detail, isHighlighted ? styles.onStrongMuted : null]}
+                linkStyle={isHighlighted ? styles.onStrong : null}>
                 {item.detail}
-              </Text>
+              </LinkedText>
             ) : null}
           </View>
           <ItemActions
@@ -580,6 +864,98 @@ const styles = StyleSheet.create({
   },
   freeLabel: {
     color: colors.muted,
+  },
+  freeBody: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  flexOne: {
+    flex: 1,
+  },
+  freeEdit: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+  },
+  freeEditText: {
+    color: colors.primary,
+    fontSize: 16,
+    fontWeight: '800',
+  },
+  sheetBackdrop: {
+    flex: 1,
+    justifyContent: 'center',
+    padding: 16,
+    backgroundColor: 'rgba(15, 46, 64, 0.45)',
+  },
+  sheet: {
+    width: '100%',
+    maxWidth: 520,
+    maxHeight: '92%',
+    alignSelf: 'center',
+    borderRadius: 20,
+    backgroundColor: colors.surface,
+    overflow: 'hidden',
+  },
+  sheetContent: {
+    gap: 12,
+    paddingHorizontal: 20,
+    // Extra room above and below, so the list doesn't feel cramped against the edges.
+    paddingVertical: 40,
+  },
+  pickTitle: {
+    color: colors.ink,
+    fontSize: 18,
+    fontWeight: '700',
+  },
+  pickRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    minHeight: 56,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+  },
+  pickPressed: {
+    opacity: 0.7,
+  },
+  pickEmoji: {
+    fontSize: 22,
+  },
+  pickCopy: {
+    flex: 1,
+    gap: 2,
+  },
+  pickName: {
+    color: colors.ink,
+    fontSize: 16,
+    fontWeight: '700',
+  },
+  pickMeta: {
+    color: colors.muted,
+    fontSize: 13,
+  },
+  pickNew: {
+    borderStyle: 'dashed',
+    borderColor: colors.primary,
+  },
+  pickNewText: {
+    color: colors.primary,
+  },
+  pickCancel: {
+    alignSelf: 'center',
+    paddingVertical: 8,
+    paddingHorizontal: 16,
   },
   freeTitle: {
     color: colors.muted,
@@ -620,6 +996,33 @@ const styles = StyleSheet.create({
   sectionTitle: {
     color: colors.ink,
     fontSize: 18,
+    fontWeight: '700',
+  },
+  overdueSection: {
+    padding: 14,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: '#F5D9DB',
+    backgroundColor: '#FFF7F7',
+  },
+  overdueTitle: {
+    color: '#C2454F',
+  },
+  overdueHint: {
+    color: colors.muted,
+    fontSize: 14,
+    lineHeight: 20,
+  },
+  overdueTime: {
+    color: '#C2454F',
+  },
+  overdueLink: {
+    alignSelf: 'flex-start',
+    paddingVertical: 6,
+  },
+  overdueLinkText: {
+    color: colors.primary,
+    fontSize: 14,
     fontWeight: '700',
   },
   dueCard: {

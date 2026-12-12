@@ -14,6 +14,7 @@ import { addDays, toISODate } from './dates';
 import { busyIntervals, deadlineOf } from './focus-time';
 import type { Routine } from './routine';
 import { todayWeekday, type ClassEvent } from './schedule-model';
+import { toMinutes } from './time';
 import { buildTodayItems } from './today';
 
 export const PRIORITY_WEIGHT: Record<Priority, number> = { Alta: 3, Média: 2, Baixa: 1 };
@@ -83,6 +84,19 @@ function availableTime(
   const focus = subtract(open, notFocus);
   const big = (list: Interval[]) => list.filter((i) => i.end - i.start >= MIN_CHUNK);
   return { focus: big(focus), free: big(notFocus) };
+}
+
+/** The stretches activities have reserved on that day (sorted), unless released from Hoje. */
+function reservedOn(
+  activities: Activity[],
+  date: string,
+  isFreed?: (itemId: string) => boolean,
+): Interval[] {
+  return activities
+    .filter((a) => !a.completed && a.reserved?.date === date && !isFreed?.(`reserved-${a.id}`))
+    .map((a) => ({ start: toMinutes(a.reserved!.start), end: toMinutes(a.reserved!.end) }))
+    .filter((i): i is Interval => i.start !== null && i.end !== null && i.end > i.start)
+    .sort((x, y) => x.start - y.start);
 }
 
 /** Down to a multiple of 5 minutes: suggestions read better as 1h15 than 1h13. */
@@ -188,7 +202,7 @@ export function planFocus({
     const due = open.filter(({ deadline }) => deadline > day);
     if (!due.length) break;
 
-    const { focus, free } = availableTime(
+    const available = availableTime(
       day,
       events,
       routine,
@@ -196,6 +210,10 @@ export function planFocus({
       offset === 0 ? isDismissedToday : undefined,
     );
     const date = toISODate(day);
+    // Time an activity already has set aside (from a "vago" in Hoje) is taken.
+    const reserved = reservedOn(activities, date, offset === 0 ? isDismissedToday : undefined);
+    const focus = subtract(available.focus, reserved).filter((i) => i.end - i.start >= MIN_CHUNK);
+    const free = subtract(available.free, reserved).filter((i) => i.end - i.start >= MIN_CHUNK);
     const dayEnd = addDays(day, 1);
     allocate(focus, due, date, dayEnd, true, plan);
     allocate(

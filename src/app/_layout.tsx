@@ -8,6 +8,7 @@ import { NotificationManager } from '@/components/notification-manager';
 // defined as soon as the bundle loads, also when Android starts the app only to run the task.
 import '@/lib/deadline-stickies';
 import { ActivitiesProvider, useActivities } from '@/lib/activities';
+import { AgendaEventsProvider } from '@/lib/agenda-events';
 import { AuthProvider, useAuth } from '@/lib/auth';
 import { CalendarSyncProvider } from '@/lib/calendar-sync';
 import { DayProgressProvider, useDayProgress } from '@/lib/day-progress';
@@ -89,7 +90,9 @@ export default function RootLayout() {
                         <ProfileProvider>
                           <SubjectLinksProvider>
                             <ClassroomProvider>
-                              <RootNavigator />
+                              <AgendaEventsProvider>
+                                <RootNavigator />
+                              </AgendaEventsProvider>
                             </ClassroomProvider>
                           </SubjectLinksProvider>
                         </ProfileProvider>

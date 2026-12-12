@@ -1,0 +1,9 @@
+{
+  "name": "atente-alarm",
+  "version": "0.1.0",
+  "description": "Creates alarms in the Android Clock app for Atente's routine items and activities.",
+  "main": "src/index.ts",
+  "license": "UNLICENSED",
+  "author": "Atente",
+  "private": true
+}

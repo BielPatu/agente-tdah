@@ -27,15 +27,19 @@ function reportError(message: string, error: unknown) {
 const FOCUS_EDIT_SETTLE_MS = 5000;
 
 function focusSignature(routine: Routine) {
-  return routine.focus.map((f) => `${f.start}-${f.end}`).join(',');
+  return routine.focus.map((f) => `${f.start}-${f.end}@${f.weekdays?.join('') ?? 'all'}`).join(',');
 }
 
+/** Planned focus per day, on average over the week (periods may be on some days only). */
 function focusMinutes(routine: Routine) {
-  return routine.focus.reduce((total, f) => {
-    const start = toMinutes(f.start);
-    const end = toMinutes(f.end);
-    return start !== null && end !== null && end > start ? total + end - start : total;
-  }, 0);
+  return Math.round(
+    routine.focus.reduce((total, f) => {
+      const start = toMinutes(f.start);
+      const end = toMinutes(f.end);
+      const days = f.weekdays?.length ?? 7;
+      return start !== null && end !== null && end > start ? total + ((end - start) * days) / 7 : total;
+    }, 0),
+  );
 }
 
 /** What changed between two versions of the activity list, as history events. */

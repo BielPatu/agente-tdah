@@ -2,7 +2,7 @@ import { useSQLiteContext } from 'expo-sqlite';
 import { createContext, use, useEffect, useMemo, useState, type PropsWithChildren } from 'react';
 
 import { addDays, toISODate } from './dates';
-import { mergeConsecutiveClasses, sortEvents, type ClassEvent, type Weekday } from './schedule-model';
+import { mergeConsecutiveClasses, sortEvents, subjectKey, type ClassEvent, type Weekday } from './schedule-model';
 import { tidyTime } from './time';
 
 export * from './schedule-model';
@@ -82,11 +82,15 @@ type ScheduleContextValue = {
   cancelOccurrences: (occurrences: { eventId: string; date: string }[]) => Promise<void>;
   /** Undoes a cancellation. */
   restoreOccurrence: (eventId: string, date: string) => Promise<void>;
+  /** The subject's emoji (shared by all its classes); undefined = the default 📓. */
+  setSubjectEmoji: (title: string, emoji: string | undefined) => Promise<void>;
 };
 
 const CANCELLED_KEY = 'cancelled-classes';
 /** Event id → a day an every-other-week class takes place (see ClassEvent.everyOtherWeekFrom). */
 const BIWEEKLY_KEY = 'biweekly-classes';
+/** subjectKey(title) → emoji chosen for the subject. */
+const EMOJI_KEY = 'subject-emojis';
 
 const ScheduleContext = createContext<ScheduleContextValue | null>(null);
 
@@ -97,20 +101,23 @@ export function ScheduleProvider({ children }: PropsWithChildren) {
   // Event id → days it was called off. In app_settings, so the events table stays as is.
   const [cancellations, setCancellations] = useState<Record<string, string[]>>({});
   const [biweekly, setBiweekly] = useState<Record<string, string>>({});
+  const [emojis, setEmojis] = useState<Record<string, string>>({});
   const events = useMemo(
     () =>
       storedEvents.map((event) => {
         const cancelledDates = cancellations[event.id];
         const everyOtherWeekFrom = event.date ? undefined : biweekly[event.id];
-        return cancelledDates?.length || everyOtherWeekFrom
+        const emoji = emojis[subjectKey(event.title)];
+        return cancelledDates?.length || everyOtherWeekFrom || emoji
           ? {
               ...event,
               ...(cancelledDates?.length ? { cancelledDates } : null),
               ...(everyOtherWeekFrom ? { everyOtherWeekFrom } : null),
+              ...(emoji ? { emoji } : null),
             }
           : event;
       }),
-    [storedEvents, cancellations, biweekly],
+    [storedEvents, cancellations, biweekly, emojis],
   );
   const [isSetupComplete, setIsSetupComplete] = useState(false);
   const [isLoaded, setIsLoaded] = useState(false);
@@ -138,6 +145,12 @@ export function ScheduleProvider({ children }: PropsWithChildren) {
         );
         if (cancelled) return;
         if (biweeklyRow) setBiweekly(JSON.parse(biweeklyRow.value) as Record<string, string>);
+        const emojiRow = await db.getFirstAsync<{ value: string }>(
+          'SELECT value FROM app_settings WHERE key = ?',
+          [EMOJI_KEY],
+        );
+        if (cancelled) return;
+        if (emojiRow) setEmojis(JSON.parse(emojiRow.value) as Record<string, string>);
         let loaded = rows.map(fromRow);
 
         // Schedules saved before consecutive periods were joined: merge them once, in place.
@@ -218,7 +231,7 @@ export function ScheduleProvider({ children }: PropsWithChildren) {
 
   async function saveEvent(input: ClassEvent) {
     // Derived fields live in app_settings, not in the row.
-    const { cancelledDates: _cancelled, everyOtherWeekFrom, ...rest } = input;
+    const { cancelledDates: _cancelled, everyOtherWeekFrom, emoji: _emoji, ...rest } = input;
     const event = tidyEvent(rest);
     await db.runAsync(INSERT_SQL, toParams(event));
     const anchor = event.date ? undefined : everyOtherWeekFrom;
@@ -282,6 +295,19 @@ export function ScheduleProvider({ children }: PropsWithChildren) {
     });
   }
 
+  async function setSubjectEmoji(title: string, emoji: string | undefined) {
+    const key = subjectKey(title);
+    if (!key || (emojis[key] ?? undefined) === (emoji || undefined)) return;
+    const next = { ...emojis };
+    if (emoji) next[key] = emoji;
+    else delete next[key];
+    setEmojis(next);
+    await db.runAsync('INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)', [
+      EMOJI_KEY,
+      JSON.stringify(next),
+    ]);
+  }
+
   return (
     <ScheduleContext
       value={{
@@ -299,6 +325,7 @@ export function ScheduleProvider({ children }: PropsWithChildren) {
         removeEvents,
         cancelOccurrences,
         restoreOccurrence,
+        setSubjectEmoji,
       }}>
       {children}
     </ScheduleContext>
