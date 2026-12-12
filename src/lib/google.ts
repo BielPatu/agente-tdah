@@ -243,22 +243,18 @@ async function requestScopes(
   const before = extraScopes;
   try {
     const response = await GoogleSignin.addScopes({ scopes });
-    console.warn('[google] addScopes →', response?.type, 'scopes:', response?.type === 'success' ? response.data.scopes : null);
     if (!response) throw new GoogleError(messages.noUser);
     if (response.type !== 'success') throw new GoogleError(messages.cancelled, true);
     // Sign in again asking for them too: only then the account (and its tokens) carry them.
     configureWith([...before, ...scopes]);
     try {
-      const silent = await GoogleSignin.signInSilently();
-      console.warn('[google] silent with scopes →', silent.type, 'scopes:', silent.type === 'success' ? silent.data.scopes : null);
-    } catch (silentError) {
-      console.warn('[google] silent with scopes failed', silentError, (silentError as { code?: unknown })?.code);
+      await GoogleSignin.signInSilently();
+    } catch {
       // Not granted after all (an option left unchecked): back to what worked.
       configureWith(before);
       await GoogleSignin.signInSilently().catch(() => null);
       throw new GoogleError(messages.missing);
     }
-    console.warn('[google] current user scopes:', GoogleSignin.getCurrentUser()?.scopes);
     if (!has()) throw new GoogleError(messages.missing);
   } catch (error) {
     throw toGoogleError(error);
