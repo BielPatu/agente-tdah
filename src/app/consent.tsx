@@ -53,7 +53,8 @@ export default function ConsentScreen() {
           </View>
         ))}
         <Text style={styles.note}>
-          O Google Agenda e a leitura com IA são opcionais e só são usados se você ativar.
+          O Google Agenda, o backup no Google Drive e a leitura com IA são opcionais e só são usados
+          se você ativar.
           Você pode exportar ou apagar tudo a qualquer momento no Perfil.
         </Text>
       </Card>

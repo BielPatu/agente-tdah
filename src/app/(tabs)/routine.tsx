@@ -12,8 +12,8 @@ import {
 
 import { AlarmButton } from '@/components/alarm-button';
 import { EmojiField } from '@/components/emoji-field';
-import { ExactAlarmCard } from '@/components/exact-alarm-card';
 import { TimeField } from '@/components/date-time-field';
+import { WeekdayPicker } from '@/components/weekday-picker';
 import { ActionButton, Card, colors, PageHeader, Screen, TextField } from '@/components/mvp-ui';
 import {
   DEFAULT_ROUTINE,
@@ -35,7 +35,7 @@ import {
   type SleepPeriod,
   type TimeRange,
 } from '@/lib/routine';
-import { SHORT_WEEKDAY_LABELS, WEEKDAY_LABELS, WEEKDAYS, type Weekday } from '@/lib/schedule-model';
+import { SHORT_WEEKDAY_LABELS, WEEKDAYS, type Weekday } from '@/lib/schedule-model';
 import { createAlarm, isAlarmAvailable, openClockAlarms } from '@/lib/alarm';
 import { DEFAULT_EMOJI, mealEmojiKind, type EmojiKind } from '@/lib/emoji';
 import { oneHourAfter, rangeProblem, tidyTime, toMinutes } from '@/lib/time';
@@ -774,7 +774,6 @@ export default function RoutineScreen() {
         </Card>
       ) : null}
 
-      {!muted ? <ExactAlarmCard /> : null}
 
       <Card style={styles.muteCard}>
         <View style={styles.muteCopy}>
@@ -1039,39 +1038,6 @@ function RemoveButton({ label, onPress }: { label: string; onPress: () => void }
       style={({ pressed }) => [styles.removeButton, pressed ? styles.pressed : null]}>
       <Text style={styles.removeButtonText}>✕</Text>
     </Pressable>
-  );
-}
-
-function WeekdayPicker({ value, onChange }: { value: Weekday[]; onChange: (days: Weekday[]) => void }) {
-  return (
-    <View style={styles.dayRow} accessibilityLabel="Dias da semana">
-      {WEEKDAYS.map((day) => {
-        const selected = value.includes(day);
-        return (
-          <Pressable
-            key={day}
-            accessibilityRole="checkbox"
-            accessibilityState={{ checked: selected }}
-            accessibilityLabel={WEEKDAY_LABELS[day]}
-            hitSlop={2}
-            onPress={() =>
-              onChange(sortWeekdays(selected ? value.filter((d) => d !== day) : [...value, day]))
-            }
-            style={({ pressed }) => [
-              styles.chip,
-              styles.dayChip,
-              selected ? styles.chipSelected : null,
-              pressed ? styles.pressed : null,
-            ]}>
-            <Text
-              numberOfLines={1}
-              style={[styles.chipText, styles.dayChipText, selected ? styles.chipTextSelected : null]}>
-              {SHORT_WEEKDAY_LABELS[day]}
-            </Text>
-          </Pressable>
-        );
-      })}
-    </View>
   );
 }
 
@@ -1589,16 +1555,6 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
     gap: 6,
   },
-  /** The seven days (and "Todos") always on one line, sharing the width. */
-  dayRow: {
-    flexDirection: 'row',
-    gap: 4,
-  },
-  dayChip: {
-    flex: 1,
-    minWidth: 0,
-    paddingHorizontal: 0,
-  },
   noticeActions: {
     flexDirection: 'row',
     flexWrap: 'wrap',
@@ -1653,9 +1609,6 @@ const styles = StyleSheet.create({
     color: colors.primary,
     fontSize: 15,
     fontWeight: '700',
-  },
-  dayChipText: {
-    fontSize: 13,
   },
   chip: {
     minWidth: 44,

@@ -5,6 +5,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { ActionButton, Card, colors } from '@/components/mvp-ui';
 import { useAuth } from '@/lib/auth';
+import { backupErrorMessage, useBackup } from '@/lib/backup';
 import { HISTORY_RETENTION_DAYS } from '@/lib/behavior';
 import { usePrivacy } from '@/lib/privacy';
 import { shareDataExport, useUserData } from '@/lib/user-data';
@@ -21,6 +22,7 @@ export function PrivacyCard() {
   const { user } = useAuth();
   const { consent } = usePrivacy();
   const { eraseAll } = useUserData();
+  const backup = useBackup();
   const [confirmErase, setConfirmErase] = useState(false);
   const [busy, setBusy] = useState<'export' | 'erase' | null>(null);
   const [message, setMessage] = useState('');
@@ -42,6 +44,15 @@ export function PrivacyCard() {
     setBusy('erase');
     setMessage('');
     try {
+      // The copy in Google Drive goes too: "apagar tudo" means everywhere.
+      if (backup.isEnabled) await backup.deleteCopy();
+    } catch (e) {
+      console.error('[privacy] failed to delete the Drive backup', e);
+      setMessage(`Não foi possível apagar a cópia no Google Drive: ${backupErrorMessage(e)}`);
+      setBusy(null);
+      return;
+    }
+    try {
       // The app reloads into the consent screen right after this.
       await eraseAll();
     } catch (e) {
@@ -55,7 +66,8 @@ export function PrivacyCard() {
     <Card>
       <Text style={styles.title}>Privacidade e dados</Text>
       <Text style={styles.text}>
-        Tudo fica neste aparelho, criptografado. O histórico do “Meu board” é guardado por{' '}
+        Tudo fica neste aparelho, criptografado
+        {backup.isEnabled ? ', com uma cópia de backup no seu Google Drive' : ''}. O histórico do “Meu board” é guardado por{' '}
         {HISTORY_RETENTION_DAYS} dias.
         {consent ? ` Consentimento dado em ${formatDate(consent.acceptedAt)}.` : ''}
       </Text>
@@ -79,8 +91,9 @@ export function PrivacyCard() {
       {confirmErase ? (
         <View style={styles.confirmBox}>
           <Text style={styles.confirmText}>
-            Apagar tudo deste aparelho (grade, atividades, rotina e histórico) e revogar seu
-            consentimento? Não dá para desfazer. Eventos já enviados ao Google Agenda continuam na sua
+            Apagar tudo deste aparelho (grade, atividades, rotina e histórico)
+            {backup.isEnabled ? ' e o backup do seu Google Drive' : ''} e revogar seu consentimento? Não
+            dá para desfazer. Eventos já enviados ao Google Agenda continuam na sua
             conta Google.
           </Text>
           <View style={styles.confirmActions}>

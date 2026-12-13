@@ -4,7 +4,7 @@
  *
  * TODO antes de publicar: preencher CONTROLLER com os dados reais e revisar com um advogado.
  */
-export const LEGAL_VERSION = '2026-12-09';
+export const LEGAL_VERSION = '2026-12-13';
 
 export const CONTROLLER = {
   name: '[A PREENCHER: nome ou razão social do responsável pelo Atente]',
@@ -51,7 +51,8 @@ export const PRIVACY_POLICY: LegalSection[] = [
     body:
       'No seu aparelho, em um banco de dados criptografado cuja chave fica no cofre do sistema ' +
       '(Android Keystore / iOS Keychain). O Atente não mantém um servidor com seus dados. ' +
-      'O backup automático do Android está desligado para este app.',
+      'O backup automático do Android está desligado para este app. Se você ativar o backup no Google Drive, ' +
+      'uma cópia fica também numa pasta oculta do seu próprio Google Drive (veja abaixo).',
   },
   {
     title: 'Com quem compartilhamos',
@@ -59,6 +60,10 @@ export const PRIVACY_POLICY: LegalSection[] = [
       '• Google Sign-In: para você entrar com sua conta Google.\n' +
       '• Google Agenda (só se você ativar): títulos, horários, salas e prazos de aulas e atividades vão para ' +
       'uma agenda “Atente” na sua conta Google. Nada mais da sua conta é acessado.\n' +
+      '• Google Drive (só se você ativar o backup): uma cópia de todos os dados do app (grade, atividades, rotina, ' +
+      'acompanhamento do dia e histórico) vai para uma pasta oculta do seu Google Drive, reservada ao Atente. ' +
+      'Ela serve para trazer tudo de volta quando você entrar com a mesma conta, em qualquer aparelho. O Atente ' +
+      'não vê nem altera seus outros arquivos do Drive, e a cópia não passa por servidores nossos.\n' +
       '• Google Gemini (só se você escolher a leitura com IA): a imagem da grade é enviada para leitura, sem ' +
       'retenção pelo Google. O resultado fica temporariamente na memória do nosso servidor, identificado apenas ' +
       'por um código da imagem, para não cobrar duas vezes pela mesma leitura.\n' +
@@ -70,13 +75,15 @@ export const PRIVACY_POLICY: LegalSection[] = [
     body:
       '• Histórico do “Meu board”: 90 dias; o que é mais antigo é apagado automaticamente.\n' +
       '• Todo o resto: até você apagar, sair da conta ou desinstalar o app — nesses casos tudo é removido do aparelho.\n' +
+      '• Backup no Google Drive: até você desligar o backup escolhendo apagar a cópia, ou usar “Apagar meus dados”. ' +
+      'Também dá para apagá-la nas configurações do Google Drive (Gerenciar apps).\n' +
       '• Eventos já enviados ao Google Agenda ficam na sua conta Google até você apagá-los por lá.',
   },
   {
     title: 'Seus direitos (LGPD, art. 18)',
     body:
       'No Perfil, em “Privacidade e dados”, você pode exportar uma cópia de tudo (acesso e portabilidade), ' +
-      'apagar tudo e revogar o consentimento (eliminação). Os dados podem ser corrigidos direto nas telas do app. ' +
+      'apagar tudo, inclusive o backup no Google Drive, e revogar o consentimento (eliminação). Os dados podem ser corrigidos direto nas telas do app. ' +
       `Para qualquer outro pedido, escreva para ${CONTROLLER.dpoEmail}.`,
   },
   {
@@ -109,7 +116,8 @@ export const TERMS_OF_USE: LegalSection[] = [
     title: 'Sua conta',
     body:
       'Você entra com sua conta Google e é responsável pelo uso do app no seu aparelho. ' +
-      'Ao sair da conta, os dados dela são apagados do aparelho.',
+      'Ao sair da conta, os dados dela são apagados do aparelho. Com o backup no Google Drive ligado, eles ' +
+      'voltam quando você entrar de novo com a mesma conta.',
   },
   {
     title: 'Leituras automáticas',

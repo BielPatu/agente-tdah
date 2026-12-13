@@ -8,7 +8,7 @@ import { getExactAlarmStatus, requestExactAlarm, type ExactAlarmStatus } from '@
  * Android only: shows whether reminders fire at the exact minute and lets the user
  * allow it ("Alarmes e lembretes"). Renders nothing on iOS/web.
  */
-export function ExactAlarmCard() {
+export function ExactAlarmCard({ embedded = false }: { embedded?: boolean }) {
   const [status, setStatus] = useState<ExactAlarmStatus | null>(null);
   const [error, setError] = useState('');
 
@@ -30,6 +30,8 @@ export function ExactAlarmCard() {
   }, []);
 
   if (!status) return null;
+  // Inside the permissions box (Perfil): no card of its own.
+  const Wrapper = embedded ? View : Card;
 
   async function allow() {
     setError('');
@@ -43,17 +45,17 @@ export function ExactAlarmCard() {
 
   if (status.granted) {
     return (
-      <Card style={styles.okCard}>
-        <Text style={styles.title}>✓ Lembretes no horário exato</Text>
+      <Wrapper style={embedded ? styles.embedded : styles.okCard}>
+        {embedded ? null : <Text style={styles.title}>✓ Lembretes no horário exato</Text>}
         <Text style={styles.body}>Os avisos chegam no minuto certo, mesmo com a tela desligada.</Text>
-      </Card>
+      </Wrapper>
     );
   }
 
   return (
-    <Card style={styles.warnCard}>
+    <Wrapper style={embedded ? styles.embedded : styles.warnCard}>
       <View style={styles.copy}>
-        <Text style={styles.title}>Lembretes podem atrasar</Text>
+        {embedded ? null : <Text style={styles.title}>Lembretes podem atrasar</Text>}
         <Text style={styles.body}>
           O Android só envia no minuto exato com a permissão “Alarmes e lembretes”. Sem ela, os
           avisos de 30 e 15 minutos podem chegar atrasados.
@@ -72,11 +74,14 @@ export function ExactAlarmCard() {
           {error}
         </Text>
       ) : null}
-    </Card>
+    </Wrapper>
   );
 }
 
 const styles = StyleSheet.create({
+  embedded: {
+    gap: 12,
+  },
   okCard: {
     backgroundColor: '#EAFBEF',
     borderColor: colors.mint,

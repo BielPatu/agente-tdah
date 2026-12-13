@@ -10,9 +10,11 @@ import '@/lib/deadline-stickies';
 import { ActivitiesProvider, useActivities } from '@/lib/activities';
 import { AgendaEventsProvider } from '@/lib/agenda-events';
 import { AuthProvider, useAuth } from '@/lib/auth';
+import { BackupProvider } from '@/lib/backup';
 import { CalendarSyncProvider } from '@/lib/calendar-sync';
 import { DayProgressProvider, useDayProgress } from '@/lib/day-progress';
 import { DATABASE_NAME, initDatabase } from '@/lib/db-encryption';
+import { OnboardingProvider, useOnboarding } from '@/lib/onboarding';
 import { PrivacyProvider, usePrivacy } from '@/lib/privacy';
 import { ProfileProvider } from '@/lib/profile';
 import { RoutineProvider, useRoutine } from '@/lib/routine';
@@ -23,15 +25,19 @@ import { UserDataScope } from '@/lib/user-data';
 
 function RootNavigator() {
   const { user, isRestored } = useAuth();
-  const { isSetupComplete, isUpdatingSchedule, isLoaded: isScheduleLoaded } = useSchedule();
+  const { isUpdatingSchedule, isLoaded: isScheduleLoaded } = useSchedule();
   const { isLoaded: isRoutineLoaded } = useRoutine();
   const { isLoaded: isActivitiesLoaded } = useActivities();
   const { isLoaded: isDayProgressLoaded } = useDayProgress();
   const { isLoaded: isPrivacyLoaded, hasConsent } = usePrivacy();
+  const { isLoaded: isOnboardingLoaded, isDone: isOnboardingDone } = useOnboarding();
   const isLoggedIn = user !== null;
   const needsConsent = isLoggedIn && !hasConsent;
-  const showSetup = isLoggedIn && hasConsent && (!isSetupComplete || isUpdatingSchedule);
-  const showApp = isLoggedIn && hasConsent && !showSetup;
+  // First-run setup (profile, sleep, classes, routine, reminders), right after the consent.
+  const showOnboarding = isLoggedIn && hasConsent && !isOnboardingDone;
+  // "Nova grade", opened from the Agenda.
+  const showSetup = isLoggedIn && hasConsent && isOnboardingDone && isUpdatingSchedule;
+  const showApp = isLoggedIn && hasConsent && isOnboardingDone && !showSetup;
 
   // Wait for the Google session and saved data so login/setup don't flash for returning users.
   if (
@@ -40,7 +46,8 @@ function RootNavigator() {
     !isRoutineLoaded ||
     !isActivitiesLoaded ||
     !isDayProgressLoaded ||
-    !isPrivacyLoaded
+    !isPrivacyLoaded ||
+    !isOnboardingLoaded
   ) {
     return null;
   }
@@ -54,6 +61,10 @@ function RootNavigator() {
 
         <Stack.Protected guard={needsConsent}>
           <Stack.Screen name="consent" />
+        </Stack.Protected>
+
+        <Stack.Protected guard={showOnboarding}>
+          <Stack.Screen name="onboarding" />
         </Stack.Protected>
 
         <Stack.Protected guard={showSetup}>
@@ -88,6 +99,8 @@ export default function RootLayout() {
                     <DayProgressProvider>
                       <PrivacyProvider>
                         <ProfileProvider>
+                          <OnboardingProvider>
+                          <BackupProvider>
                           <SubjectLinksProvider>
                             <ClassroomProvider>
                               <AgendaEventsProvider>
@@ -95,6 +108,8 @@ export default function RootLayout() {
                               </AgendaEventsProvider>
                             </ClassroomProvider>
                           </SubjectLinksProvider>
+                          </BackupProvider>
+                          </OnboardingProvider>
                         </ProfileProvider>
                       </PrivacyProvider>
                     </DayProgressProvider>

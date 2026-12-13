@@ -15,7 +15,7 @@ function lastSyncLabel(iso: string) {
 }
 
 /** Turns the one-way Google Calendar sync on and off and shows how it is going. */
-export function CalendarSyncCard() {
+export function CalendarSyncCard({ embedded = false }: { embedded?: boolean }) {
   const { user } = useAuth();
   const { canSync, isEnabled, isSyncing, lastSyncedAt, error, enable, disable, syncNow } =
     useCalendarSync();
@@ -30,12 +30,15 @@ export function CalendarSyncCard() {
     }
   }
 
+  // Inside the permissions box (Perfil): no card of its own.
+  const Wrapper = embedded ? View : Card;
   return (
-    <Card style={isEnabled && !error ? styles.okCard : null}>
+    <Wrapper style={embedded ? styles.embedded : isEnabled && !error ? styles.okCard : null}>
       <View style={styles.copy}>
-        <Text style={styles.title}>
-          {isEnabled ? '✓ Google Agenda sincronizada' : 'Google Agenda'}
-        </Text>
+        {/* Inside the permissions box the title is on the row that opens it. */}
+        {embedded ? null : (
+          <Text style={styles.title}>{isEnabled ? '✓ Google Agenda sincronizada' : 'Google Agenda'}</Text>
+        )}
         <Text style={styles.body}>
           {isEnabled
             ? 'Suas aulas e prazos vão para a agenda “Atente” no seu Google Agenda. Mudanças feitas aqui são enviadas sozinhas.'
@@ -82,11 +85,14 @@ export function CalendarSyncCard() {
           {error}
         </Text>
       ) : null}
-    </Card>
+    </Wrapper>
   );
 }
 
 const styles = StyleSheet.create({
+  embedded: {
+    gap: 12,
+  },
   okCard: {
     backgroundColor: '#EAFBEF',
     borderColor: colors.mint,

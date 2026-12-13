@@ -19,6 +19,12 @@ export type GoogleUser = {
 export const CALENDAR_SCOPE = 'https://www.googleapis.com/auth/calendar.app.created';
 
 /**
+ * Google Drive, only the app's own hidden folder: where the backup is kept. Atente can't see or
+ * change any other file of the student's Drive.
+ */
+export const DRIVE_BACKUP_SCOPE = 'https://www.googleapis.com/auth/drive.appdata';
+
+/**
  * Google Classroom, read only: the student's classes, and the coursework of those classes
  * with the student's own submissions (to know what was already turned in).
  */
@@ -299,5 +305,20 @@ export async function requestClassroomAccess() {
     cancelled: 'Conexão com o Classroom cancelada.',
     missing:
       'O Google não liberou o acesso ao Classroom. Toque em Conectar de novo e, na tela do Google, marque as opções de turmas e de trabalhos (ou "Selecionar tudo").',
+  });
+}
+
+export function hasDriveBackupScope() {
+  if (!isGoogleAvailable) return false;
+  ensureConfigured();
+  return includesScopes(GoogleSigninLib.GoogleSignin.getCurrentUser()?.scopes ?? [], [DRIVE_BACKUP_SCOPE]);
+}
+
+/** Asks for the Drive app folder (Google's consent screen) when not granted yet. */
+export async function requestDriveBackupAccess() {
+  await requestScopes([DRIVE_BACKUP_SCOPE], {
+    noUser: 'Entre com Google de novo para usar o backup.',
+    cancelled: 'Acesso ao Google Drive cancelado.',
+    missing: 'O Google não liberou o acesso ao Drive. Toque de novo e marque a opção do Google Drive.',
   });
 }

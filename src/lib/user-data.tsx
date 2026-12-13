@@ -8,6 +8,8 @@ import { clearPersonalData } from './db';
 type UserDataContextValue = {
   /** Deletes every personal record on this device (and the consent) and reloads the app state. */
   eraseAll: () => Promise<void>;
+  /** Reloads every data provider from the database (after a backup was restored). */
+  reloadAll: () => void;
 };
 
 const UserDataContext = createContext<UserDataContextValue | null>(null);
@@ -27,7 +29,7 @@ export function UserDataScope({ children }: PropsWithChildren) {
   }
 
   return (
-    <UserDataContext value={{ eraseAll }}>
+    <UserDataContext value={{ eraseAll, reloadAll: () => setGeneration((g) => g + 1) }}>
       <Fragment key={`${user?.email ?? 'signed-out'}:${generation}`}>{children}</Fragment>
     </UserDataContext>
   );

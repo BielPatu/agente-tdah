@@ -6,25 +6,29 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { colors } from '@/components/mvp-ui';
 import { useAuth } from '@/lib/auth';
 import type { LegalSection } from '@/lib/legal';
+import { useOnboarding } from '@/lib/onboarding';
 import { usePrivacy } from '@/lib/privacy';
 import { useSchedule } from '@/lib/schedule';
 
-type Destination = '/login' | '/consent' | '/setup' | '/';
+type Destination = '/login' | '/consent' | '/onboarding' | '/setup' | '/';
 
 /** A long legal text, section by section. The screen title comes from the Stack header. */
 export function LegalDocument({ intro, sections }: { intro: string; sections: LegalSection[] }) {
   const { user } = useAuth();
   const { hasConsent } = usePrivacy();
-  const { isSetupComplete, isUpdatingSchedule } = useSchedule();
+  const { isUpdatingSchedule } = useSchedule();
+  const { isDone: isOnboardingDone } = useOnboarding();
   // Where the app would be without this screen. Spelled out because a guarded route ('/' before
   // consent) makes the router fall back to the first open screen, which can be this one again.
   const home: Destination = !user
     ? '/login'
     : !hasConsent
       ? '/consent'
-      : !isSetupComplete || isUpdatingSchedule
-        ? '/setup'
-        : '/';
+      : !isOnboardingDone
+        ? '/onboarding'
+        : isUpdatingSchedule
+          ? '/setup'
+          : '/';
 
   /**
    * Back to where the student came from. This screen can also be the only one in the stack

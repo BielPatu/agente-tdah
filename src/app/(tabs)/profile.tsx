@@ -4,19 +4,16 @@ import { useSQLiteContext } from 'expo-sqlite';
 import { useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
-import { CalendarSyncCard } from '@/components/calendar-sync-card';
 import { ActionButton, Card, colors, PageHeader, Screen } from '@/components/mvp-ui';
 import { MyBoard } from '@/components/my-board';
+import { PermissionsCard } from '@/components/permissions-card';
 import { PlanCard } from '@/components/plan-card';
 import { PrivacyCard } from '@/components/privacy-card';
-import { useActivities } from '@/lib/activities';
 import { useAuth, type AuthSession } from '@/lib/auth';
+import { backupErrorMessage, useBackup } from '@/lib/backup';
 import { useCalendarSync } from '@/lib/calendar-sync';
 import { clearPersonalData } from '@/lib/db';
-import { CALENDAR_SCOPE, grantedScopes } from '@/lib/google';
 import { MAX_NAME_LENGTH, useProfile } from '@/lib/profile';
-import { useRoutine } from '@/lib/routine';
-import { useSchedule } from '@/lib/schedule';
 
 const DANGER = '#C2453A';
 
@@ -37,25 +34,33 @@ function sessionLabel(session: AuthSession) {
 export default function ProfileScreen() {
   const { user, session, signOut, disconnectGoogle } = useAuth();
   const db = useSQLiteContext();
-  const { events } = useSchedule();
-  const { activities } = useActivities();
-  const { routine } = useRoutine();
-  const { isEnabled: isCalendarSynced, disable: disableCalendarSync } = useCalendarSync();
+  const { disable: disableCalendarSync } = useCalendarSync();
   const [confirm, setConfirm] = useState<'signOut' | 'disconnect' | null>(null);
   const [isLeaving, setIsLeaving] = useState(false);
   const [message, setMessage] = useState('');
+  const backup = useBackup();
+  // The last backup failed: the next "Confirmar" leaves without it.
+  const [skipBackup, setSkipBackup] = useState(false);
 
   if (!user) return null;
-
-  const weeklyClasses = events.filter((event) => !event.date).length;
-  const oneOffEvents = events.length - weeklyClasses;
-  const openActivities = activities.filter((activity) => !activity.completed).length;
-  const doneActivities = activities.length - openActivities;
-  const hasCalendarAccess = grantedScopes().includes(CALENDAR_SCOPE);
 
   async function leave(kind: 'signOut' | 'disconnect') {
     setIsLeaving(true);
     setMessage('');
+    // Last copy to Google Drive first, so the next sign-in brings back everything.
+    if (backup.isEnabled && !skipBackup) {
+      try {
+        await backup.backupNow();
+      } catch (e) {
+        console.warn('[profile] last backup failed', e);
+        setMessage(
+          `Não foi possível fazer o último backup: ${backupErrorMessage(e)} Toque em Confirmar de novo para sair sem ele.`,
+        );
+        setSkipBackup(true);
+        setIsLeaving(false);
+        return;
+      }
+    }
     try {
       if (kind === 'disconnect') await disableCalendarSync();
       // Everything personal leaves with the account (LGPD): the next person on this phone
@@ -76,6 +81,12 @@ export default function ProfileScreen() {
 
       <IdentityCard email={user.email} isDemo={user.isDemo ?? false} />
 
+      <MyBoard />
+
+      <PlanCard />
+
+      <PermissionsCard />
+
       <Card>
         <Text style={styles.sectionTitle}>Sessão</Text>
         <InfoRow label="Entrou com" value={user.isDemo ? 'Modo de teste' : 'Google'} />
@@ -84,48 +95,16 @@ export default function ProfileScreen() {
           label="Neste aparelho"
           value={user.isDemo ? 'Some ao fechar o app' : 'Fica conectada até você sair'}
         />
-        {!user.isDemo ? (
-          <InfoRow
-            label="Permissões"
-            value={
-              hasCalendarAccess
-                ? 'Nome, e-mail e foto · agenda “Atente”'
-                : 'Nome, e-mail e foto'
-            }
-          />
-        ) : null}
-        {user.givenName || user.familyName ? (
-          <InfoRow
-            label="Nome no Google"
-            value={[user.givenName, user.familyName].filter(Boolean).join(' · ')}
-          />
-        ) : null}
       </Card>
-
-      <CalendarSyncCard />
-
-      <Card>
-        <Text style={styles.sectionTitle}>Seu Atente</Text>
-        <View style={styles.stats}>
-          <Stat value={weeklyClasses} label={weeklyClasses === 1 ? 'aula semanal' : 'aulas semanais'} />
-          <Stat value={oneOffEvents} label={oneOffEvents === 1 ? 'evento avulso' : 'eventos avulsos'} />
-          <Stat value={openActivities} label={openActivities === 1 ? 'atividade aberta' : 'atividades abertas'} />
-          <Stat value={doneActivities} label={doneActivities === 1 ? 'concluída' : 'concluídas'} />
-        </View>
-        <InfoRow label="Lembretes da rotina" value={routine.muted ? 'Silenciados' : 'Ligados'} />
-        <InfoRow label="Google Agenda" value={isCalendarSynced ? 'Sincronizando' : 'Desligada'} />
-      </Card>
-
-      <MyBoard />
-
-      <PlanCard />
 
       <PrivacyCard />
 
       <Card>
         <Text style={styles.sectionTitle}>Sair</Text>
         <Text style={styles.secondaryText}>
-          Ao sair, todos os seus dados (grade, atividades, rotina e histórico) são apagados deste aparelho.
+          {backup.isEnabled
+            ? 'Ao sair, o Atente faz um último backup no seu Google Drive e apaga os dados deste aparelho. Entrando de novo com este e-mail, tudo volta.'
+            : 'Ao sair, todos os seus dados (grade, atividades, rotina e histórico) são apagados deste aparelho. Para recuperá-los depois, ative o backup no Google Drive em Permissões.'}
         </Text>
 
         {confirm ? (
@@ -137,14 +116,24 @@ export default function ProfileScreen() {
             </Text>
             <View style={styles.confirmActions}>
               <View style={styles.confirmAction}>
-                <ActionButton label="Cancelar" variant="secondary" onPress={() => setConfirm(null)} />
+                <ActionButton
+                  label="Cancelar"
+                  variant="secondary"
+                  onPress={() => {
+                    setConfirm(null);
+                    setSkipBackup(false);
+                    setMessage('');
+                  }}
+                />
               </View>
               <Pressable
                 accessibilityRole="button"
                 disabled={isLeaving}
                 onPress={() => leave(confirm)}
                 style={({ pressed }) => [styles.dangerButton, pressed || isLeaving ? styles.pressed : null]}>
-                <Text style={styles.dangerButtonText}>{isLeaving ? 'Saindo…' : 'Confirmar'}</Text>
+                <Text style={styles.dangerButtonText}>
+                  {isLeaving ? (backup.isBusy ? 'Fazendo backup…' : 'Saindo…') : 'Confirmar'}
+                </Text>
               </Pressable>
             </View>
           </View>
@@ -343,15 +332,6 @@ function InfoRow({ label, value }: { label: string; value: string }) {
   );
 }
 
-function Stat({ value, label }: { value: number; label: string }) {
-  return (
-    <View style={styles.stat}>
-      <Text style={styles.statValue}>{value}</Text>
-      <Text style={styles.statLabel}>{label}</Text>
-    </View>
-  );
-}
-
 const styles = StyleSheet.create({
   identityRow: {
     flexDirection: 'row',
@@ -468,28 +448,6 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '600',
     textAlign: 'right',
-  },
-  stats: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-  },
-  stat: {
-    flexGrow: 1,
-    flexBasis: '45%',
-    padding: 12,
-    gap: 2,
-    borderRadius: 14,
-    backgroundColor: colors.background,
-  },
-  statValue: {
-    color: colors.ink,
-    fontSize: 22,
-    fontWeight: '800',
-  },
-  statLabel: {
-    color: colors.muted,
-    fontSize: 13,
   },
   secondaryText: {
     color: colors.muted,

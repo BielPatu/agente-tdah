@@ -170,6 +170,18 @@ export async function requestExactAlarm(): Promise<ExactAlarmStatus | null> {
   return { granted: status.granted, canAskAgain: status.canAskAgain };
 }
 
+/** Whether notifications are allowed; null where they don't exist (web, old builds). */
+export async function getNotificationStatus(): Promise<{ granted: boolean; canAskAgain: boolean } | null> {
+  if (!isNotificationsSupported) return null;
+  try {
+    const status = await Notifications.getPermissionsAsync();
+    return { granted: status.granted, canAskAgain: status.canAskAgain };
+  } catch (error) {
+    console.warn('[notifications] could not read the permission', error);
+    return null;
+  }
+}
+
 export async function ensureNotificationPermission() {
   if (!isNotificationsSupported) return false;
   const current = await Notifications.getPermissionsAsync();
