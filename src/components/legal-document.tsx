@@ -1,19 +1,24 @@
+'use no memo';
+// Theme colors (☀️ / 🌙) are read while rendering: React Compiler memoization would keep the old ones.
+
 import { router, Stack } from 'expo-router';
 import { useEffect, useEffectEvent } from 'react';
-import { BackHandler, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { BackHandler, Pressable, ScrollView, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { colors } from '@/components/mvp-ui';
+import { colors, themedStyles } from '@/components/mvp-ui';
 import { useAuth } from '@/lib/auth';
 import type { LegalSection } from '@/lib/legal';
 import { useOnboarding } from '@/lib/onboarding';
 import { usePrivacy } from '@/lib/privacy';
 import { useSchedule } from '@/lib/schedule';
+import { useThemeMode } from '@/lib/theme';
 
 type Destination = '/login' | '/consent' | '/onboarding' | '/setup' | '/';
 
 /** A long legal text, section by section. The screen title comes from the Stack header. */
 export function LegalDocument({ intro, sections }: { intro: string; sections: LegalSection[] }) {
+  useThemeMode();
   const { user } = useAuth();
   const { hasConsent } = usePrivacy();
   const { isUpdatingSchedule } = useSchedule();
@@ -83,7 +88,7 @@ export function LegalDocument({ intro, sections }: { intro: string; sections: Le
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyles(() => ({
   safeArea: {
     flex: 1,
     backgroundColor: colors.background,
@@ -136,4 +141,4 @@ const styles = StyleSheet.create({
     fontSize: 15,
     lineHeight: 22,
   },
-});
+}));

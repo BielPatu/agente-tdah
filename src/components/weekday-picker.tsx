@@ -1,6 +1,9 @@
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+'use no memo';
+// Theme colors (☀️ / 🌙) are read while rendering: React Compiler memoization would keep the old ones.
 
-import { colors } from '@/components/mvp-ui';
+import { Pressable, Text, View } from 'react-native';
+
+import { colors, themedStyles } from '@/components/mvp-ui';
 import { sortWeekdays } from '@/lib/routine';
 import { SHORT_WEEKDAY_LABELS, WEEKDAY_LABELS, WEEKDAYS, type Weekday } from '@/lib/schedule-model';
 
@@ -35,7 +38,7 @@ export function WeekdayPicker({ value, onChange }: { value: Weekday[]; onChange:
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyles(() => ({
   row: {
     flexDirection: 'row',
     gap: 4,
@@ -66,4 +69,4 @@ const styles = StyleSheet.create({
   pressed: {
     opacity: 0.7,
   },
-});
+}));

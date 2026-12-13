@@ -1,7 +1,10 @@
-import { useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+'use no memo';
+// Theme colors (☀️ / 🌙) are read while rendering: React Compiler memoization would keep the old ones.
 
-import { colors } from '@/components/mvp-ui';
+import { useState } from 'react';
+import { Pressable, Text, View } from 'react-native';
+
+import { colors, themedStyles } from '@/components/mvp-ui';
 import { createAlarm, isAlarmAvailable, openClockAlarms } from '@/lib/alarm';
 import type { SavedAlarm } from '@/lib/routine';
 import type { Weekday } from '@/lib/schedule-model';
@@ -102,7 +105,7 @@ export function AlarmButton({
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyles(() => ({
   box: {
     gap: 4,
   },
@@ -138,10 +141,10 @@ const styles = StyleSheet.create({
     lineHeight: 18,
   },
   ok: {
-    color: '#2E7D4F',
+    color: colors.success,
   },
   error: {
-    color: '#C2453A',
+    color: colors.danger,
   },
   disabled: {
     opacity: 0.5,
@@ -149,4 +152,4 @@ const styles = StyleSheet.create({
   pressed: {
     opacity: 0.7,
   },
-});
+}));

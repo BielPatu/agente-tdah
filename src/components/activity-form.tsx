@@ -1,10 +1,13 @@
+'use no memo';
+// Theme colors (☀️ / 🌙) are read while rendering: React Compiler memoization would keep the old ones.
+
 import { useMemo, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, Text, View } from 'react-native';
 
 import { DateField, TimeField } from '@/components/date-time-field';
 import { EmojiField } from '@/components/emoji-field';
 import { linkHost } from '@/components/linked-text';
-import { ActionButton, colors, TextField } from '@/components/mvp-ui';
+import { ActionButton, colors, TextField, themedStyles } from '@/components/mvp-ui';
 import { useActivities, type Activity, type Priority, type ReservedSlot } from '@/lib/activities';
 import { parseLinks, useBusyEvents } from '@/lib/agenda-events';
 import { createAlarm, isAlarmAvailable, nextRingDay } from '@/lib/alarm';
@@ -19,7 +22,6 @@ import { normalizeTime, rangeProblem } from '@/lib/time';
 import { formatMinutes } from '@/lib/today';
 
 const DRAFT_ID = '__draft__';
-const dangerColor = '#C2453A';
 
 /** Fields a new activity starts with (from a notification, or a "vago" in Hoje). */
 export type ActivityDefaults = {
@@ -572,7 +574,7 @@ function FocusPreview({
 }
 
 
-const styles = StyleSheet.create({
+const styles = themedStyles(() => ({
   formTitle: {
     color: colors.ink,
     fontSize: 19,
@@ -614,7 +616,7 @@ const styles = StyleSheet.create({
   checkboxMark: {
     color: colors.surface,
     fontSize: 16,
-    fontWeight: '800',
+    fontWeight: '700',
   },
   reservedBox: {
     gap: 8,
@@ -798,7 +800,7 @@ const styles = StyleSheet.create({
     color: colors.primary,
   },
   error: {
-    color: '#A64B3F',
+    color: colors.danger,
     fontSize: 14,
   },
   listHeader: {
@@ -851,7 +853,7 @@ const styles = StyleSheet.create({
   doneBadgeText: {
     color: colors.surface,
     fontSize: 11,
-    fontWeight: '800',
+    fontWeight: '700',
     lineHeight: 13,
   },
   subjectLine: {
@@ -873,7 +875,7 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '700',
     color: colors.ink,
-    backgroundColor: '#EEF3F6',
+    backgroundColor: colors.subtle,
   },
   metaChipDone: {
     color: colors.primary,
@@ -904,12 +906,12 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   highTag: {
-    color: '#9A493E',
-    backgroundColor: '#F8E8E4',
+    color: colors.danger,
+    backgroundColor: colors.dangerSoft,
   },
   mediumTag: {
-    color: '#856529',
-    backgroundColor: '#F7F0D9',
+    color: colors.warning,
+    backgroundColor: colors.warningSoft,
   },
   lowTag: {
     color: colors.primary,
@@ -987,10 +989,10 @@ const styles = StyleSheet.create({
   iconText: {
     color: colors.primary,
     fontSize: 16,
-    fontWeight: '800',
+    fontWeight: '700',
   },
   iconTextDanger: {
-    color: dangerColor,
+    color: colors.danger,
   },
   actionsRow: {
     flexDirection: 'row',
@@ -1016,7 +1018,7 @@ const styles = StyleSheet.create({
     gap: 10,
     padding: 12,
     borderRadius: 12,
-    backgroundColor: '#FBEAE8',
+    backgroundColor: colors.dangerSoft,
   },
   confirmText: {
     color: colors.ink,
@@ -1030,7 +1032,7 @@ const styles = StyleSheet.create({
   },
   encouragement: {
     backgroundColor: colors.accentSoft,
-    borderColor: '#F0DED4',
+    borderColor: colors.coral,
   },
   encouragementTitle: {
     color: colors.ink,
@@ -1043,4 +1045,4 @@ const styles = StyleSheet.create({
     fontSize: 12,
     lineHeight: 18,
   },
-});
+}));

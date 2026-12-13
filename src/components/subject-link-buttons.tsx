@@ -1,6 +1,9 @@
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+'use no memo';
+// Theme colors (☀️ / 🌙) are read while rendering: React Compiler memoization would keep the old ones.
 
-import { colors } from '@/components/mvp-ui';
+import { Pressable, Text, View } from 'react-native';
+
+import { colors, themedStyles } from '@/components/mvp-ui';
 import { LINK_KINDS, openSubjectLink, useSubjectLinks, type LinkKind } from '@/lib/subject-links';
 
 /** "🏫 Classroom" / "📓 NotebookLM" for a class, when its links were saved. Nothing otherwise. */
@@ -27,7 +30,7 @@ export function SubjectLinkButtons({ subject }: { subject: string | undefined })
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyles(() => ({
   row: {
     flexDirection: 'row',
     flexWrap: 'wrap',
@@ -50,4 +53,4 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '700',
   },
-});
+}));

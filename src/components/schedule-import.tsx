@@ -1,10 +1,13 @@
+'use no memo';
+// Theme colors (☀️ / 🌙) are read while rendering: React Compiler memoization would keep the old ones.
+
 import { useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, Text, View } from 'react-native';
 
 import { ClassroomSuggestion } from '@/components/classroom-ui';
 import { ClassReviewCard, ClassReviewEditor, needsReview } from '@/components/scan/class-review';
 import { CropEditor } from '@/components/scan/crop-editor';
-import { ActionButton, Card, colors, PageHeader, Screen } from '@/components/mvp-ui';
+import { ActionButton, Card, colors, PageHeader, Screen, themedStyles } from '@/components/mvp-ui';
 import {
   sortEvents,
   useSchedule,
@@ -29,6 +32,7 @@ import {
 import type { DraftClass } from '@/lib/scanner/types';
 import { suggestCourse, useClassroom } from '@/lib/classroom';
 import { subjectKey } from '@/lib/schedule-model';
+import { useThemeMode } from '@/lib/theme';
 
 type Step = 'source' | 'adjust' | 'reading' | 'review';
 /** 'device' = read on the phone (free, private). 'ai' = Gemini on our server (opt-in). */
@@ -79,6 +83,7 @@ export function ScheduleImport({
   /** After the classes were saved. */
   onSaved?: () => void;
 }) {
+  useThemeMode();
   const { completeSetup } = useSchedule();
   const classroom = useClassroom();
   // Classroom class chosen per subject in the review. Not chosen yet: suggested by name.
@@ -482,7 +487,7 @@ function Tip({ text }: { text: string }) {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyles(() => ({
   progressRow: {
     gap: 8,
     marginTop: 8,
@@ -574,7 +579,7 @@ const styles = StyleSheet.create({
   },
   warningCard: {
     backgroundColor: colors.yellow,
-    borderColor: '#EFE4C1',
+    borderColor: colors.sand,
     gap: 6,
   },
   dayTitle: {
@@ -584,4 +589,4 @@ const styles = StyleSheet.create({
     letterSpacing: 0.6,
     textTransform: 'uppercase',
   },
-});
+}));

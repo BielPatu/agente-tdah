@@ -1,15 +1,15 @@
 import { NativeTabs } from 'expo-router/native-tabs';
-import { colors } from '@/components/mvp-ui';
+import { brand } from '@/components/mvp-ui';
 
-const inactiveColor = colors.silver;
-const activeColor = colors.mint;
+const inactiveColor = brand.silver;
+const activeColor = brand.mint;
 
 export default function AppTabs() {
   return (
     <NativeTabs
-      backgroundColor={colors.navy}
-      indicatorColor={colors.navySoft}
-      rippleColor={colors.navySoft}
+      backgroundColor={brand.navy}
+      indicatorColor={brand.navySoft}
+      rippleColor={brand.navySoft}
       tintColor={activeColor}
       // Android esconde os rótulos das abas inativas quando há 4+ abas ("auto").
       labelVisibilityMode="labeled"

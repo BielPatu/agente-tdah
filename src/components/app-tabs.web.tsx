@@ -1,7 +1,10 @@
-import { TabList, TabSlot, TabTrigger, Tabs, type TabTriggerSlotProps } from 'expo-router/ui';
-import { Pressable, StyleSheet, Text } from 'react-native';
+'use no memo';
+// Theme colors (☀️ / 🌙) are read while rendering: React Compiler memoization would keep the old ones.
 
-import { colors } from '@/components/mvp-ui';
+import { TabList, TabSlot, TabTrigger, Tabs, type TabTriggerSlotProps } from 'expo-router/ui';
+import { Pressable, Text } from 'react-native';
+
+import { colors, themedStyles } from '@/components/mvp-ui';
 
 function TabButton({
   isFocused,
@@ -40,7 +43,7 @@ export default function AppTabs() {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyles(() => ({
   list: {
     backgroundColor: colors.navy,
     justifyContent: 'space-around',
@@ -65,4 +68,4 @@ const styles = StyleSheet.create({
     color: colors.mint,
     fontWeight: '700',
   },
-});
+}));

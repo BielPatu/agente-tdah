@@ -1,3 +1,6 @@
+'use no memo';
+// Theme colors (☀️ / 🌙) are read while rendering: React Compiler memoization would keep the old ones.
+
 import { Image } from 'expo-image';
 import { useRef, type PropsWithChildren } from 'react';
 import {
@@ -16,16 +19,33 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { notifyInputFocused, useKeepFocusedInputVisible } from '@/components/keyboard';
+import { getThemeMode, setThemeMode, useThemeMode, type ThemeMode } from '@/lib/theme';
 
-export const colors = {
+/** The brand colors themselves: the same in both modes (tab bar, logo). */
+export const brand = {
+  cyan: '#0CE1E3',
+  silver: '#C1CCD2',
+  sky: '#72E6F6',
+  mint: '#8CE999',
+  blue: '#1F96D8',
+  navy: '#0F2E40',
+  navySoft: '#1C4A63',
+};
+
+const LIGHT = {
   // Identidade visual: #0CE1E3, #C1CCD2, #72E6F6, #8CE999, #1F96D8
   background: '#F3F8FB',
   surface: '#FFFFFF',
   ink: '#123447',
   muted: '#5B7180',
+  placeholder: '#8A9AA4',
   primary: '#1F96D8',
   primarySoft: '#E2F3FB',
   border: '#DCE5EA',
+  /** Neutral fill for chips and small buttons. */
+  subtle: '#EEF3F6',
+  /** Light blue line around soft blue boxes. */
+  infoBorder: '#C6E6F5',
   accent: '#E0763F',
   accentSoft: '#FDEEE6',
   lavender: '#E6F9FD',
@@ -37,11 +57,109 @@ export const colors = {
   silver: '#C1CCD2',
   navy: '#0F2E40',
   navySoft: '#1C4A63',
+  // Complementares calmos, só para estados que pedem destaque (erro, concluído, atenção).
+  danger: '#B5543A',
+  dangerSoft: '#FBF0EB',
+  dangerBorder: '#F4E0D9',
+  success: '#3C8A4A',
+  successSoft: '#F1FAF2',
+  warning: '#8A7128',
+  warningSoft: '#FBF6E6',
+  warningBorder: '#F1E9CF',
+  sand: '#EBD9A6',
+  coral: '#EDB4A3',
+  // Fundos quase brancos de cada tipo de item (Hoje) e textos mais fundos de cada cor.
+  tintBlue: '#F2F9FD',
+  tintSteel: '#F3F7F9',
+  tintCyan: '#F0FCFC',
+  tintMint: '#F3FBF4',
+  tintSilver: '#F5F8F9',
+  tintSky: '#F1FBFD',
+  skyBorder: '#E1F1F5',
+  cyanText: '#0A8F91',
+  skyText: '#2A8496',
+  /** Text on top of the brand's light fills (mint, sky…), which stay light in dark mode. */
+  onLight: '#0F2E40',
 };
+
+type Palette = typeof LIGHT;
+
+/** The light palette, fixed: for screens with their own navy design (login, crop editor). */
+export const lightColors: Palette = LIGHT;
+
+const DARK: Palette = {
+  background: '#0D1C26',
+  surface: '#142836',
+  ink: '#E4EEF3',
+  muted: '#93A8B5',
+  placeholder: '#6E8693',
+  primary: '#4DB3EA',
+  primarySoft: '#16364A',
+  border: '#223C4B',
+  subtle: '#1C3342',
+  infoBorder: '#24506A',
+  accent: '#F0915E',
+  accentSoft: '#3A2A22',
+  lavender: '#13343E',
+  yellow: '#173426',
+  cyan: '#0CE1E3',
+  sky: '#72E6F6',
+  mint: '#8CE999',
+  silver: '#5E7684',
+  navy: '#0A1820',
+  navySoft: '#9CC3D8',
+  danger: '#E5937C',
+  dangerSoft: '#33231F',
+  dangerBorder: '#4A3129',
+  success: '#86CF93',
+  successSoft: '#17301F',
+  warning: '#D9BE6A',
+  warningSoft: '#302C1B',
+  warningBorder: '#4A4429',
+  sand: '#B8A266',
+  coral: '#C98370',
+  tintBlue: '#16303F',
+  tintSteel: '#172B37',
+  tintCyan: '#123236',
+  tintMint: '#15302A',
+  tintSilver: '#192C37',
+  tintSky: '#14313A',
+  skyBorder: '#22434C',
+  cyanText: '#3EE3E5',
+  skyText: '#72E6F6',
+  onLight: '#0F2E40',
+};
+
+/**
+ * The app's colors in the current mode (☀️ / 🌙). Read when used, so a screen re-rendered after
+ * the switch gets the other palette.
+ */
+export const colors: Palette = new Proxy(LIGHT, {
+  get: (_target, key: string) => (getThemeMode() === 'dark' ? DARK : LIGHT)[key as keyof Palette],
+});
+
+/**
+ * StyleSheet.create for both modes: each mode's styles are made the first time they're used,
+ * from `colors` in that mode. Use like StyleSheet.create, with a function.
+ */
+type StyleMap = Parameters<typeof StyleSheet.create>[0];
+
+export function themedStyles<S extends StyleMap>(make: () => S & StyleMap): Readonly<S> {
+  const cache: Partial<Record<ThemeMode, Readonly<S>>> = {};
+  return new Proxy({} as Readonly<S>, {
+    get: (_target, key) => {
+      const current = getThemeMode();
+      const sheet = (cache[current] ??= StyleSheet.create(make()));
+      return sheet[key as keyof S];
+    },
+  });
+}
 
 export function Screen({ children }: PropsWithChildren) {
   const scrollRef = useRef<ScrollViewInstance>(null);
   const onScroll = useKeepFocusedInputVisible(scrollRef);
+  // ☀️ / 🌙: re-render, and everything inside with it (this module isn't memoized).
+  useThemeMode();
   return (
     <SafeAreaView edges={['top', 'left', 'right']} style={styles.safeArea}>
       {/* Edge-to-edge Android doesn't shrink the window for the keyboard: make room here. */}
@@ -85,7 +203,10 @@ export function PageHeader({
 }) {
   return (
     <View style={styles.header}>
-      {eyebrow ? <Text style={styles.eyebrow}>{eyebrow}</Text> : null}
+      <View style={styles.headerTop}>
+        <Text style={styles.eyebrow}>{eyebrow ?? ''}</Text>
+        <ThemeToggle />
+      </View>
       <View style={styles.titleRow}>
         {showLogo ? <AppLogo /> : null}
         <Text accessibilityRole="header" style={styles.titleText}>
@@ -94,6 +215,26 @@ export function PageHeader({
       </View>
       {subtitle ? <Text style={styles.subtitle}>{subtitle}</Text> : null}
     </View>
+  );
+}
+
+/**
+ * ☀️ / 🌙 at the top right of the screens: light or dark mode, kept until tapped again.
+ */
+export function ThemeToggle() {
+  const mode = useThemeMode();
+  const isDark = mode === 'dark';
+  return (
+    <Pressable
+      accessibilityRole="switch"
+      accessibilityState={{ checked: isDark }}
+      accessibilityLabel="Modo escuro"
+      accessibilityHint={isDark ? 'Toque para voltar ao modo claro' : 'Toque para usar o modo escuro'}
+      hitSlop={10}
+      onPress={() => setThemeMode(isDark ? 'light' : 'dark')}
+      style={({ pressed }) => [styles.themeToggle, pressed ? styles.pressed : null]}>
+      <Text style={styles.themeToggleIcon}>{isDark ? '🌙' : '☀️'}</Text>
+    </Pressable>
   );
 }
 
@@ -149,7 +290,7 @@ export function TextField({
       <Text style={styles.fieldLabel}>{label}</Text>
       <TextInput
         accessibilityLabel={label}
-        placeholderTextColor="#8A9AA4"
+        placeholderTextColor={colors.placeholder}
         style={[styles.input, props.multiline ? styles.multiline : null]}
         {...props}
         onFocus={(event) => {
@@ -161,7 +302,7 @@ export function TextField({
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyles(() => ({
   fill: {
     flex: 1,
   },
@@ -180,6 +321,25 @@ const styles = StyleSheet.create({
   },
   header: {
     gap: 7,
+  },
+  headerTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    minHeight: 32,
+  },
+  themeToggle: {
+    width: 32,
+    height: 32,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+  },
+  themeToggleIcon: {
+    fontSize: 15,
   },
   eyebrow: {
     color: colors.primary,
@@ -274,4 +434,4 @@ const styles = StyleSheet.create({
     minHeight: 90,
     textAlignVertical: 'top',
   },
-});
+}));

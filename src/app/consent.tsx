@@ -1,10 +1,14 @@
+'use no memo';
+// Theme colors (☀️ / 🌙) are read while rendering: React Compiler memoization would keep the old ones.
+
 import { Link } from 'expo-router';
 import { useState, type ReactNode } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, Text, View } from 'react-native';
 
-import { ActionButton, Card, colors, PageHeader, Screen } from '@/components/mvp-ui';
+import { ActionButton, Card, colors, PageHeader, Screen, themedStyles } from '@/components/mvp-ui';
 import { useAuth } from '@/lib/auth';
 import { usePrivacy } from '@/lib/privacy';
+import { useThemeMode } from '@/lib/theme';
 
 const WHAT_WE_KEEP = [
   { icon: '📚', text: 'Sua grade de aulas, atividades e prazos.' },
@@ -17,6 +21,8 @@ const WHAT_WE_KEEP = [
  * and, separately and highlighted, for the sensitive-data consent (LGPD art. 11, I).
  */
 export default function ConsentScreen() {
+  // ☀️ / 🌙: drawn again with the other colors.
+  useThemeMode();
   const { accept } = usePrivacy();
   const { signOut } = useAuth();
   const [agreedTerms, setAgreedTerms] = useState(false);
@@ -123,7 +129,7 @@ function Checkbox({
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyles(() => ({
   sectionTitle: {
     color: colors.ink,
     fontSize: 17,
@@ -164,7 +170,7 @@ const styles = StyleSheet.create({
   sensitiveTitle: {
     color: colors.ink,
     fontSize: 16,
-    fontWeight: '800',
+    fontWeight: '700',
   },
   checkRow: {
     flexDirection: 'row',
@@ -188,13 +194,13 @@ const styles = StyleSheet.create({
   check: {
     color: colors.surface,
     fontSize: 16,
-    fontWeight: '800',
+    fontWeight: '700',
   },
   checkText: {
     flex: 1,
   },
   error: {
-    color: '#C2453A',
+    color: colors.danger,
     fontSize: 14,
   },
-});
+}));

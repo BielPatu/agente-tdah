@@ -1,7 +1,10 @@
+'use no memo';
+// Theme colors (☀️ / 🌙) are read while rendering: React Compiler memoization would keep the old ones.
+
 import { useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
-import { ActionButton, colors } from '@/components/mvp-ui';
+import { ActionButton, colors, themedStyles } from '@/components/mvp-ui';
 import { addDays, formatDueInput, fromISODate, toISODate } from '@/lib/dates';
 import {
   occursOn,
@@ -12,7 +15,6 @@ import {
   type ClassEvent,
 } from '@/lib/schedule';
 
-const DANGER = '#C2453A';
 /** How far ahead "várias aulas seguidas" looks for the next classes. */
 const SEARCH_DAYS = 365;
 const MAX_SERIES = 30;
@@ -216,9 +218,9 @@ function Option({
   onPress: () => void;
   children?: React.ReactNode;
 }) {
-  const accent = danger ? DANGER : colors.primary;
+  const accent = danger ? colors.danger : colors.primary;
   return (
-    <View style={[styles.option, selected ? { borderColor: accent, backgroundColor: danger ? '#FBEDEC' : colors.primarySoft } : null]}>
+    <View style={[styles.option, selected ? { borderColor: accent, backgroundColor: danger ? colors.dangerSoft : colors.primarySoft } : null]}>
       <Pressable
         accessibilityRole="radio"
         accessibilityState={{ checked: selected }}
@@ -228,7 +230,7 @@ function Option({
           {selected ? <View style={[styles.radioDot, { backgroundColor: accent }]} /> : null}
         </View>
         <View style={styles.optionCopy}>
-          <Text style={[styles.optionTitle, danger ? { color: DANGER } : null]}>{title}</Text>
+          <Text style={[styles.optionTitle, danger ? { color: colors.danger } : null]}>{title}</Text>
           {description ? <Text style={styles.muted}>{description}</Text> : null}
         </View>
       </Pressable>
@@ -261,7 +263,7 @@ function StepButton({
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyles(() => ({
   backdrop: {
     flex: 1,
     justifyContent: 'flex-end',
@@ -369,7 +371,7 @@ const styles = StyleSheet.create({
     backgroundColor: colors.primary,
   },
   confirmDanger: {
-    backgroundColor: DANGER,
+    backgroundColor: colors.danger,
   },
   confirmText: {
     color: colors.surface,
@@ -380,8 +382,8 @@ const styles = StyleSheet.create({
     opacity: 0.5,
   },
   error: {
-    color: DANGER,
+    color: colors.danger,
     fontSize: 14,
     fontWeight: '600',
   },
-});
+}));

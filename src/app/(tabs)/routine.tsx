@@ -1,3 +1,6 @@
+'use no memo';
+// Theme colors (☀️ / 🌙) are read while rendering: React Compiler memoization would keep the old ones.
+
 import { useEffect, useState, type ReactNode } from 'react';
 import {
   KeyboardAvoidingView,
@@ -14,7 +17,7 @@ import { AlarmButton } from '@/components/alarm-button';
 import { EmojiField } from '@/components/emoji-field';
 import { TimeField } from '@/components/date-time-field';
 import { WeekdayPicker } from '@/components/weekday-picker';
-import { ActionButton, Card, colors, PageHeader, Screen, TextField } from '@/components/mvp-ui';
+import { ActionButton, Card, colors, PageHeader, Screen, TextField, themedStyles } from '@/components/mvp-ui';
 import {
   DEFAULT_ROUTINE,
   focusOnDay,
@@ -39,6 +42,7 @@ import { SHORT_WEEKDAY_LABELS, WEEKDAYS, type Weekday } from '@/lib/schedule-mod
 import { createAlarm, isAlarmAvailable, openClockAlarms } from '@/lib/alarm';
 import { DEFAULT_EMOJI, mealEmojiKind, type EmojiKind } from '@/lib/emoji';
 import { oneHourAfter, rangeProblem, tidyTime, toMinutes } from '@/lib/time';
+import { useThemeMode } from '@/lib/theme';
 
 type AddKind = 'nap' | 'snack' | 'focus' | 'block' | 'custom';
 
@@ -164,6 +168,8 @@ const ADD_EMOJI_KIND: Record<AddKind, EmojiKind> = {
 const WORK_WEEK: Weekday[] = ['mon', 'tue', 'wed', 'thu', 'fri'];
 
 export default function RoutineScreen() {
+  // ☀️ / 🌙: drawn again with the other colors.
+  useThemeMode();
   const { routine, updateRoutine } = useRoutine();
   const { sleep, meals, focus, blocks, custom, muted } = routine;
   const [adding, setAdding] = useState<AddKind | null>(null);
@@ -1477,10 +1483,10 @@ function ModalFields({ children }: { children: ReactNode }) {
   return <View style={styles.modalFields}>{children}</View>;
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyles(() => ({
   introCard: {
     backgroundColor: colors.primarySoft,
-    borderColor: '#C6E6F5',
+    borderColor: colors.infoBorder,
   },
   secondaryText: {
     color: colors.muted,
@@ -1515,18 +1521,18 @@ const styles = StyleSheet.create({
     paddingBottom: 4,
   },
   removeSectionText: {
-    color: '#C2453A',
+    color: colors.danger,
     fontSize: 14,
     fontWeight: '700',
   },
   warningSheet: {
     borderTopWidth: 4,
-    borderTopColor: '#C2453A',
+    borderTopColor: colors.danger,
   },
   warningBox: {
     padding: 12,
     borderRadius: 12,
-    backgroundColor: '#FBEAE8',
+    backgroundColor: colors.dangerSoft,
   },
   warningText: {
     color: colors.ink,
@@ -1540,7 +1546,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 18,
-    backgroundColor: '#C2453A',
+    backgroundColor: colors.danger,
   },
   dangerButtonText: {
     color: colors.surface,
@@ -1548,7 +1554,7 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   blockIcon: {
-    backgroundColor: '#FBEFE3',
+    backgroundColor: colors.warningSoft,
   },
   weekdays: {
     flexDirection: 'row',
@@ -1589,7 +1595,7 @@ const styles = StyleSheet.create({
   checkboxMark: {
     color: colors.surface,
     fontSize: 16,
-    fontWeight: '800',
+    fontWeight: '700',
   },
   rangeRow: {
     flexDirection: 'row',
@@ -1636,7 +1642,7 @@ const styles = StyleSheet.create({
   iconText: {
     color: colors.ink,
     fontSize: 20,
-    fontWeight: '800',
+    fontWeight: '700',
   },
   headingToggle: {
     flex: 1,
@@ -1732,9 +1738,9 @@ const styles = StyleSheet.create({
     backgroundColor: colors.surface,
   },
   removeButtonText: {
-    color: '#C2453A',
+    color: colors.danger,
     fontSize: 16,
-    fontWeight: '800',
+    fontWeight: '700',
   },
   pressed: {
     opacity: 0.7,
@@ -1812,7 +1818,7 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   error: {
-    color: '#C2453A',
+    color: colors.danger,
     fontSize: 14,
   },
-});
+}));

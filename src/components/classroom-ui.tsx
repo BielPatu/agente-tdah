@@ -1,7 +1,10 @@
-import { useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+'use no memo';
+// Theme colors (☀️ / 🌙) are read while rendering: React Compiler memoization would keep the old ones.
 
-import { colors } from '@/components/mvp-ui';
+import { useState } from 'react';
+import { ActivityIndicator, Pressable, Text, View } from 'react-native';
+
+import { colors, themedStyles } from '@/components/mvp-ui';
 import { useClassroom } from '@/lib/classroom';
 import { GoogleError } from '@/lib/google';
 import { classroomErrorMessage } from '@/lib/google-classroom';
@@ -188,17 +191,17 @@ export function CoursePicker({
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyles(() => ({
   card: {
     gap: 8,
     padding: 16,
     borderRadius: 18,
     borderWidth: 1,
-    borderColor: '#BFE3F5',
+    borderColor: colors.infoBorder,
     backgroundColor: colors.primarySoft,
   },
   cardDone: {
-    borderColor: '#BDEBC7',
+    borderColor: colors.mint,
     backgroundColor: colors.yellow,
   },
   title: {
@@ -245,7 +248,7 @@ const styles = StyleSheet.create({
     opacity: 0.6,
   },
   error: {
-    color: '#A64B3F',
+    color: colors.danger,
     fontSize: 13,
     fontWeight: '600',
   },
@@ -325,4 +328,4 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: '700',
   },
-});
+}));

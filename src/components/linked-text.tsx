@@ -1,6 +1,9 @@
-import { Linking, Pressable, StyleSheet, Text, View, type StyleProp, type TextStyle } from 'react-native';
+'use no memo';
+// Theme colors (☀️ / 🌙) are read while rendering: React Compiler memoization would keep the old ones.
 
-import { colors } from '@/components/mvp-ui';
+import { Linking, Pressable, Text, View, type StyleProp, type TextStyle } from 'react-native';
+
+import { colors, themedStyles } from '@/components/mvp-ui';
 
 // Any address written in the app (notes, details, places) is a tappable link: with "https://",
 // with "www." or a bare "site.com.br/…".
@@ -98,7 +101,7 @@ export function LinkButtons({ links }: { links?: string[] }) {
   );
 }
 
-const linkStyles = StyleSheet.create({
+const linkStyles = themedStyles(() => ({
   row: {
     flexDirection: 'row',
     flexWrap: 'wrap',
@@ -122,4 +125,4 @@ const linkStyles = StyleSheet.create({
   pressed: {
     opacity: 0.75,
   },
-});
+}));

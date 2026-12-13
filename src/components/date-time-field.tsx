@@ -1,8 +1,11 @@
+'use no memo';
+// Theme colors (☀️ / 🌙) are read while rendering: React Compiler memoization would keep the old ones.
+
 import { DateTimePicker } from '@expo/ui/community/datetime-picker';
 import { useState } from 'react';
 import { Modal, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { ActionButton, colors, TextField } from '@/components/mvp-ui';
+import { ActionButton, colors, TextField, themedStyles } from '@/components/mvp-ui';
 import { formatDueInput, parseDueInput, toISODate } from '@/lib/dates';
 import { toMinutes } from '@/lib/time';
 
@@ -319,7 +322,7 @@ export function TimeField({
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyles(() => ({
   field: {
     gap: 7,
   },
@@ -357,7 +360,7 @@ const styles = StyleSheet.create({
     fontSize: 16,
   },
   placeholder: {
-    color: '#8A9AA4',
+    color: colors.placeholder,
   },
   clear: {
     width: 32,
@@ -365,7 +368,7 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#EEF3F6',
+    backgroundColor: colors.subtle,
   },
   clearText: {
     color: colors.muted,
@@ -393,4 +396,4 @@ const styles = StyleSheet.create({
     fontSize: 18,
     fontWeight: '700',
   },
-});
+}));

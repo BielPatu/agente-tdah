@@ -1,3 +1,6 @@
+'use no memo';
+// Theme colors (☀️ / 🌙) are read while rendering: React Compiler memoization would keep the old ones.
+
 import { useRef, useState } from 'react';
 import {
   KeyboardAvoidingView,
@@ -13,7 +16,7 @@ import {
 import { CoursePicker } from '@/components/classroom-ui';
 import { TimeField } from '@/components/date-time-field';
 import { useKeepFocusedInputVisible } from '@/components/keyboard';
-import { ActionButton, colors, TextField } from '@/components/mvp-ui';
+import { ActionButton, colors, TextField, themedStyles } from '@/components/mvp-ui';
 import { SHORT_WEEKDAY_LABELS, WEEKDAY_LABELS, WEEKDAYS, type Weekday } from '@/lib/schedule';
 import type { DraftClass, ReviewField } from '@/lib/scanner/types';
 import { oneHourAfter, rangeProblem } from '@/lib/time';
@@ -218,10 +221,8 @@ export function ClassReviewEditor({
   );
 }
 
-const FLAG_BG = '#FFF4CC';
-const FLAG_BORDER = '#F2C94C';
 
-const styles = StyleSheet.create({
+const styles = themedStyles(() => ({
   course: {
     color: colors.primary,
     fontSize: 13,
@@ -238,7 +239,7 @@ const styles = StyleSheet.create({
     borderColor: 'transparent',
   },
   cardFlagged: {
-    borderColor: FLAG_BORDER,
+    borderColor: colors.sand,
   },
   pressed: {
     opacity: 0.7,
@@ -269,7 +270,7 @@ const styles = StyleSheet.create({
     lineHeight: 19,
   },
   flag: {
-    backgroundColor: FLAG_BG,
+    backgroundColor: colors.warningSoft,
   },
   issue: {
     color: colors.accent,
@@ -314,7 +315,7 @@ const styles = StyleSheet.create({
     padding: 8,
     margin: -8,
     borderRadius: 12,
-    backgroundColor: FLAG_BG,
+    backgroundColor: colors.warningSoft,
   },
   fieldGroup: {
     gap: 8,
@@ -366,4 +367,4 @@ const styles = StyleSheet.create({
     lineHeight: 20,
     textAlign: 'center',
   },
-});
+}));

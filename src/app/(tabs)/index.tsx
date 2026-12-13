@@ -1,3 +1,6 @@
+'use no memo';
+// Theme colors (☀️ / 🌙) are read while rendering: React Compiler memoization would keep the old ones.
+
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   KeyboardAvoidingView,
@@ -15,7 +18,7 @@ import { ActivityForm, type ActivityDefaults } from '@/components/activity-form'
 import { useKeepFocusedInputVisible } from '@/components/keyboard';
 import { DayNavigator, OtherDay, useFirstDay } from '@/components/day-browser';
 
-import { AppLogo, colors, Screen } from '@/components/mvp-ui';
+import { AppLogo, colors, Screen, ThemeToggle, themedStyles } from '@/components/mvp-ui';
 import { SubjectLinkButtons } from '@/components/subject-link-buttons';
 import { LinkButtons, LinkedText } from '@/components/linked-text';
 import { reservedItemId, useActivities, type Activity } from '@/lib/activities';
@@ -29,6 +32,7 @@ import { useDayProgress, type RemovedItem } from '@/lib/day-progress';
 import { useProfile } from '@/lib/profile';
 import { useRoutine } from '@/lib/routine';
 import { todayWeekday } from '@/lib/schedule';
+import { useThemeMode } from '@/lib/theme';
 import {
   bedtimeOf,
   buildTodayItems,
@@ -42,15 +46,22 @@ import {
   type TodayItemKind,
 } from '@/lib/today';
 
-const KIND_STYLE: Record<TodayItemKind, { label: string; color: string; soft: string }> = {
-  class: { label: 'Aula', color: colors.primary, soft: colors.primarySoft },
-  event: { label: 'Evento', color: '#0B7FA8', soft: '#E0F4F8' },
-  focus: { label: 'Foco', color: '#0AA9B0', soft: colors.lavender },
-  meal: { label: 'Pausa', color: '#2E9E48', soft: colors.yellow },
-  nap: { label: 'Cochilo', color: '#5B6FB8', soft: '#ECEFFA' },
-  sleep: { label: 'Sono', color: '#3F4E9A', soft: '#E7EAF7' },
-  block: { label: 'Rotina', color: '#B0632A', soft: '#FBEFE3' },
-};
+/**
+ * Each kind in the brand palette (#1F96D8, #0CE1E3, #72E6F6, #8CE999, #C1CCD2): `dot` is the
+ * brand color itself, `color` a deeper step of it for the small label (readable on white),
+ * `soft` an almost-white tint for the card. Calm on purpose: color marks the kind, it doesn't fill.
+ */
+function kindStyle(): Record<TodayItemKind, { label: string; color: string; dot: string; soft: string }> {
+  return {
+  class: { label: 'Aula', color: colors.primary, dot: colors.primary, soft: colors.tintBlue },
+  event: { label: 'Evento', color: colors.navySoft, dot: colors.navySoft, soft: colors.tintSteel },
+  focus: { label: 'Foco', color: colors.cyanText, dot: colors.cyan, soft: colors.tintCyan },
+  meal: { label: 'Pausa', color: colors.success, dot: colors.mint, soft: colors.tintMint },
+  nap: { label: 'Cochilo', color: colors.muted, dot: colors.silver, soft: colors.tintSilver },
+  sleep: { label: 'Sono', color: colors.muted, dot: colors.silver, soft: colors.tintSilver },
+  block: { label: 'Rotina', color: colors.skyText, dot: colors.sky, soft: colors.tintSky },
+  };
+}
 
 function greeting(hour: number) {
   if (hour < 12) return 'Bom dia';
@@ -87,6 +98,8 @@ function useNow() {
 }
 
 export default function WelcomeScreen() {
+  // ☀️ / 🌙: drawn again with the other colors.
+  useThemeMode();
   const { firstName } = useProfile();
   // Classes plus the calendar's timed events: both take up the day.
   const events = useBusyEvents();
@@ -126,7 +139,7 @@ export default function WelcomeScreen() {
   const [showRemoved, setShowRemoved] = useState(false);
   const removeItem = (item: TodayItem) =>
     progress.dismiss(item.id, {
-      label: KIND_STYLE[item.kind].label,
+      label: kindStyle()[item.kind].label,
       title: item.title,
       when: rangeLabel(item),
       deadline: new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, item.end),
@@ -179,7 +192,10 @@ export default function WelcomeScreen() {
   return (
     <Screen>
       <View style={styles.header}>
-        <Text style={styles.date}>{dateLabel}</Text>
+        <View style={styles.headerTop}>
+          <Text style={styles.date}>{dateLabel}</Text>
+          <ThemeToggle />
+        </View>
         <View style={styles.titleRow}>
           <AppLogo size={44} />
           <Text accessibilityRole="header" style={styles.title}>
@@ -265,6 +281,7 @@ export default function WelcomeScreen() {
                   key={row.item.id}
                   item={row.item}
                   isHighlighted={row.item.id === highlighted?.id}
+                  isNow={row.item.id === highlighted?.id && row.item.start <= nowMinutes}
                   isPast={row.item.end <= nowMinutes}
                   isCompleted={progress.isCompleted(row.item.id)}
                   isLast={index === rows.length - 1}
@@ -390,13 +407,11 @@ function RemovedRow({
 function ItemActions({
   title,
   isCompleted,
-  onStrong = false,
   onToggleCompleted,
   onDismiss,
 }: {
   title: string;
   isCompleted: boolean;
-  onStrong?: boolean;
   onToggleCompleted: () => void;
   /** The ✕ ("remove from today"); none = no ✕. */
   onDismiss?: () => void;
@@ -411,7 +426,6 @@ function ItemActions({
         onPress={onToggleCompleted}
         style={({ pressed }) => [
           styles.roundButton,
-          onStrong ? styles.roundButtonOnStrong : null,
           isCompleted ? styles.checkDone : null,
           pressed ? styles.pressed : null,
         ]}>
@@ -425,8 +439,7 @@ function ItemActions({
           onPress={onDismiss}
           style={({ pressed }) => [
             styles.roundButton,
-            onStrong ? styles.roundButtonOnStrong : null,
-            pressed ? styles.pressed : null,
+              pressed ? styles.pressed : null,
           ]}>
           <Text style={styles.closeIcon}>✕</Text>
         </Pressable>
@@ -436,15 +449,17 @@ function ItemActions({
 }
 
 /** Baixa: the brand's light blue · Média: yellow · Alta: coral red. Muted, so they don't shout. */
-const PRIORITY_STYLE: Record<
+function priorityStyle(): Record<
   Activity['priority'],
   { strong: string; soft: string; border: string; text: string }
-> = {
+> {
+  return {
   // `text`: a deeper step of the same hue, readable as a label or as a highlighted card.
-  Baixa: { strong: '#A9E4EE', soft: '#F2FAFC', border: '#D6EEF3', text: '#2A8496' },
-  Média: { strong: '#EDD597', soft: '#FCF9EE', border: '#F1E6C4', text: '#94761C' },
-  Alta: { strong: '#F0A3A6', soft: '#FDF3F4', border: '#F5D9DB', text: '#C2454F' },
-};
+  Baixa: { strong: colors.sky, soft: colors.tintSky, border: colors.skyBorder, text: colors.skyText },
+  Média: { strong: colors.sand, soft: colors.warningSoft, border: colors.warningBorder, text: colors.warning },
+  Alta: { strong: colors.coral, soft: colors.dangerSoft, border: colors.dangerBorder, text: colors.danger },
+  };
+}
 
 /** Closed: just the name (and time). Opened: priority, details and the ✓ / ✕ buttons. */
 function DueActivityCard({
@@ -460,7 +475,7 @@ function DueActivityCard({
   onDismiss?: () => void;
 }) {
   const [open, setOpen] = useState(false);
-  const tone = PRIORITY_STYLE[activity.priority];
+  const tone = priorityStyle()[activity.priority];
   return (
     <View
       style={[
@@ -741,9 +756,14 @@ function FreeRow({
   );
 }
 
+/**
+ * One item of today's timeline. Closed: kind, time and name (and the description, if it's
+ * happening now). Tapping it shows the description and the ✓ / ✕ buttons.
+ */
 function TimelineRow({
   item,
   isHighlighted,
+  isNow,
   isPast,
   isCompleted,
   isLast,
@@ -753,6 +773,8 @@ function TimelineRow({
 }: {
   item: TodayItem;
   isHighlighted: boolean;
+  /** Happening now: its description shows without opening it. */
+  isNow: boolean;
   isPast: boolean;
   isCompleted: boolean;
   isLast: boolean;
@@ -760,10 +782,12 @@ function TimelineRow({
   onToggleCompleted: () => void;
   onDismiss: () => void;
 }) {
-  const base = KIND_STYLE[item.kind];
+  const base = kindStyle()[item.kind];
   // An activity's own block takes its priority's colors.
-  const tone = item.priority ? PRIORITY_STYLE[item.priority] : null;
-  const kind = tone ? { label: base.label, color: tone.text, soft: tone.soft } : base;
+  const tone = item.priority ? priorityStyle()[item.priority] : null;
+  const kind = tone ? { label: base.label, color: tone.text, dot: tone.strong, soft: tone.soft } : base;
+  const [open, setOpen] = useState(false);
+  const showDetail = Boolean(item.detail) && (open || isNow);
 
   return (
     <View style={[styles.row, isPast || isCompleted ? styles.done : null]}>
@@ -774,8 +798,8 @@ function TimelineRow({
         <View
           style={[
             styles.dot,
-            { backgroundColor: kind.color },
-            isHighlighted ? styles.dotHighlighted : null,
+            { backgroundColor: kind.dot },
+            isHighlighted ? [styles.dotHighlighted, { borderColor: kind.dot }] : null,
           ]}
         />
         {!isLast ? <View style={styles.line} /> : null}
@@ -785,19 +809,23 @@ function TimelineRow({
         style={[
           styles.card,
           { backgroundColor: kind.soft },
-          isHighlighted ? [styles.cardHighlighted, { backgroundColor: kind.color }] : null,
+          // Now / next: white card with a thin line in the kind's color, no fill.
+          isHighlighted ? [styles.cardHighlighted, { borderColor: kind.dot }] : null,
         ]}>
         {label ? <Text style={styles.badge}>{label}</Text> : null}
         <View style={styles.cardBody}>
-          <View
-            style={styles.cardContent}
-            accessible
+          <Pressable
+            style={({ pressed }) => [styles.cardContent, pressed ? styles.pressed : null]}
+            accessibilityRole="button"
+            accessibilityState={{ expanded: open }}
+            accessibilityHint={open ? 'Toque para recolher' : 'Toque para ver detalhes e marcar'}
+            onPress={() => setOpen((value) => !value)}
             accessibilityLabel={[
               label,
               kind.label,
               item.title,
               rangeLabel(item, ' até '),
-              item.detail,
+              showDetail ? item.detail : undefined,
               isCompleted ? 'concluído' : undefined,
             ]
               .filter(Boolean)
@@ -806,45 +834,57 @@ function TimelineRow({
               <Text
                 style={[
                   styles.kindLabel,
-                  { color: isHighlighted ? colors.surface : kind.color },
+                  { color: kind.color },
                 ]}>
                 {kind.label.toUpperCase()}
               </Text>
-              <Text style={[styles.range, isHighlighted ? styles.onStrong : null]}>
-                {rangeLabel(item)}
-              </Text>
+              <View style={styles.rangeRow}>
+                <Text style={styles.range}>
+                  {rangeLabel(item)}
+                </Text>
+                <Text style={styles.rowChevron}>
+                  {open ? '▴' : '▾'}
+                </Text>
+              </View>
             </View>
             <Text
               style={[
                 styles.itemTitle,
-                isHighlighted ? [styles.onStrong, styles.itemTitleHighlighted] : null,
+                isHighlighted ? styles.itemTitleHighlighted : null,
                 isCompleted ? styles.strike : null,
               ]}>
               {item.emoji ? `${item.emoji} ` : ''}
               {item.title}
             </Text>
-            {item.detail ? (
-              <LinkedText
-                style={[styles.detail, isHighlighted ? styles.onStrongMuted : null]}
-                linkStyle={isHighlighted ? styles.onStrong : null}>
-                {item.detail}
-              </LinkedText>
+            {showDetail && item.detail ? (
+              <LinkedText style={styles.detail}>{item.detail}</LinkedText>
             ) : null}
-          </View>
-          <ItemActions
-            title={item.title}
-            isCompleted={isCompleted}
-            onStrong={isHighlighted}
-            onToggleCompleted={onToggleCompleted}
-            onDismiss={onDismiss}
-          />
+          </Pressable>
+          {open ? (
+            <ItemActions
+              title={item.title}
+              isCompleted={isCompleted}
+              onToggleCompleted={onToggleCompleted}
+              onDismiss={onDismiss}
+            />
+          ) : null}
         </View>
       </View>
     </View>
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyles(() => ({
+  rangeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  rowChevron: {
+    color: colors.muted,
+    fontSize: 13,
+    fontWeight: '700',
+  },
   freeTime: {
     color: colors.muted,
   },
@@ -886,7 +926,7 @@ const styles = StyleSheet.create({
   freeEditText: {
     color: colors.primary,
     fontSize: 16,
-    fontWeight: '800',
+    fontWeight: '700',
   },
   sheetBackdrop: {
     flex: 1,
@@ -966,6 +1006,11 @@ const styles = StyleSheet.create({
     gap: 6,
     paddingTop: 8,
   },
+  headerTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
   date: {
     color: colors.primary,
     fontSize: 13,
@@ -1002,11 +1047,11 @@ const styles = StyleSheet.create({
     padding: 14,
     borderRadius: 16,
     borderWidth: 1,
-    borderColor: '#F5D9DB',
-    backgroundColor: '#FFF7F7',
+    borderColor: colors.dangerBorder,
+    backgroundColor: colors.dangerSoft,
   },
   overdueTitle: {
-    color: '#C2454F',
+    color: colors.danger,
   },
   overdueHint: {
     color: colors.muted,
@@ -1014,7 +1059,7 @@ const styles = StyleSheet.create({
     lineHeight: 20,
   },
   overdueTime: {
-    color: '#C2454F',
+    color: colors.danger,
   },
   overdueLink: {
     alignSelf: 'flex-start',
@@ -1028,7 +1073,7 @@ const styles = StyleSheet.create({
   dueCard: {
     borderRadius: 14,
     borderWidth: 1,
-    borderLeftWidth: 5,
+    borderLeftWidth: 3,
     overflow: 'hidden',
   },
   dueHeader: {
@@ -1064,13 +1109,13 @@ const styles = StyleSheet.create({
   priorityPill: {
     alignSelf: 'flex-start',
     paddingHorizontal: 10,
-    paddingVertical: 3,
+    paddingVertical: 2,
     borderRadius: 10,
   },
   priorityPillText: {
-    color: colors.navy,
+    color: colors.navySoft,
     fontSize: 12,
-    fontWeight: '700',
+    fontWeight: '600',
   },
   cardBody: {
     flexDirection: 'row',
@@ -1095,17 +1140,14 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.silver,
   },
-  roundButtonOnStrong: {
-    borderColor: 'transparent',
-  },
   checkDone: {
     backgroundColor: colors.mint,
     borderColor: colors.mint,
   },
   checkIcon: {
     color: colors.primary,
-    fontSize: 18,
-    fontWeight: '800',
+    fontSize: 17,
+    fontWeight: '700',
   },
   checkIconDone: {
     color: colors.navy,
@@ -1190,20 +1232,21 @@ const styles = StyleSheet.create({
   },
   timeHighlighted: {
     color: colors.ink,
-    fontWeight: '800',
+    fontWeight: '700',
   },
   dot: {
-    width: 10,
-    height: 10,
-    borderRadius: 5,
-    marginTop: 6,
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    marginTop: 7,
   },
   dotHighlighted: {
-    width: 14,
-    height: 14,
-    borderRadius: 7,
+    width: 12,
+    height: 12,
+    borderRadius: 6,
+    marginTop: 5,
     borderWidth: 3,
-    borderColor: colors.surface,
+    backgroundColor: colors.surface,
   },
   line: {
     flex: 1,
@@ -1217,27 +1260,25 @@ const styles = StyleSheet.create({
     padding: 14,
     gap: 4,
     marginBottom: 12,
+    borderWidth: 1,
+    borderColor: 'transparent',
   },
   cardHighlighted: {
-    padding: 18,
     gap: 6,
-    shadowColor: '#000',
-    shadowOpacity: 0.12,
-    shadowRadius: 10,
-    shadowOffset: { width: 0, height: 4 },
-    elevation: 4,
+    borderWidth: 1.5,
+    backgroundColor: colors.surface,
   },
   badge: {
     alignSelf: 'flex-start',
-    color: colors.ink,
-    backgroundColor: colors.surface,
+    color: colors.primary,
+    backgroundColor: colors.primarySoft,
     borderRadius: 20,
     overflow: 'hidden',
     paddingHorizontal: 10,
-    paddingVertical: 4,
+    paddingVertical: 3,
     fontSize: 12,
-    fontWeight: '700',
-    marginBottom: 4,
+    fontWeight: '600',
+    marginBottom: 2,
   },
   cardTop: {
     flexDirection: 'row',
@@ -1246,8 +1287,8 @@ const styles = StyleSheet.create({
   },
   kindLabel: {
     fontSize: 11,
-    fontWeight: '800',
-    letterSpacing: 0.8,
+    fontWeight: '700',
+    letterSpacing: 0.6,
   },
   range: {
     color: colors.muted,
@@ -1258,22 +1299,16 @@ const styles = StyleSheet.create({
     color: colors.ink,
     fontSize: 16,
     lineHeight: 22,
-    fontWeight: '700',
+    fontWeight: '600',
   },
   itemTitleHighlighted: {
-    fontSize: 19,
-    lineHeight: 25,
+    fontSize: 17,
+    lineHeight: 23,
   },
   detail: {
     color: colors.muted,
     fontSize: 13,
     lineHeight: 19,
-  },
-  onStrong: {
-    color: colors.surface,
-  },
-  onStrongMuted: {
-    color: 'rgba(255,255,255,0.85)',
   },
   footerNote: {
     textAlign: 'center',
@@ -1281,4 +1316,4 @@ const styles = StyleSheet.create({
     fontSize: 13,
     paddingVertical: 4,
   },
-});
+}));

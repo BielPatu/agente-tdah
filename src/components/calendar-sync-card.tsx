@@ -1,7 +1,10 @@
-import { useState } from 'react';
-import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
+'use no memo';
+// Theme colors (☀️ / 🌙) are read while rendering: React Compiler memoization would keep the old ones.
 
-import { ActionButton, Card, colors } from '@/components/mvp-ui';
+import { useState } from 'react';
+import { ActivityIndicator, Text, View } from 'react-native';
+
+import { ActionButton, Card, colors, themedStyles } from '@/components/mvp-ui';
 import { useAuth } from '@/lib/auth';
 import { useCalendarSync } from '@/lib/calendar-sync';
 
@@ -89,12 +92,12 @@ export function CalendarSyncCard({ embedded = false }: { embedded?: boolean }) {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyles(() => ({
   embedded: {
     gap: 12,
   },
   okCard: {
-    backgroundColor: '#EAFBEF',
+    backgroundColor: colors.successSoft,
     borderColor: colors.mint,
   },
   copy: {
@@ -117,7 +120,7 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   error: {
-    color: '#C2453A',
+    color: colors.danger,
     fontSize: 14,
   },
-});
+}));

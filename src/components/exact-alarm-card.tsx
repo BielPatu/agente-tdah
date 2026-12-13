@@ -1,7 +1,10 @@
-import { useEffect, useState } from 'react';
-import { AppState, StyleSheet, Text, View } from 'react-native';
+'use no memo';
+// Theme colors (☀️ / 🌙) are read while rendering: React Compiler memoization would keep the old ones.
 
-import { ActionButton, Card, colors } from '@/components/mvp-ui';
+import { useEffect, useState } from 'react';
+import { AppState, Text, View } from 'react-native';
+
+import { ActionButton, Card, colors, themedStyles } from '@/components/mvp-ui';
 import { getExactAlarmStatus, requestExactAlarm, type ExactAlarmStatus } from '@/lib/notifications';
 
 /**
@@ -78,17 +81,17 @@ export function ExactAlarmCard({ embedded = false }: { embedded?: boolean }) {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyles(() => ({
   embedded: {
     gap: 12,
   },
   okCard: {
-    backgroundColor: '#EAFBEF',
+    backgroundColor: colors.successSoft,
     borderColor: colors.mint,
   },
   warnCard: {
     backgroundColor: colors.accentSoft,
-    borderColor: '#F3D2C1',
+    borderColor: colors.coral,
   },
   copy: {
     gap: 5,
@@ -104,7 +107,7 @@ const styles = StyleSheet.create({
     lineHeight: 20,
   },
   error: {
-    color: '#C2453A',
+    color: colors.danger,
     fontSize: 14,
   },
-});
+}));

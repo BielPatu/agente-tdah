@@ -1,17 +1,21 @@
-import { useRef, useState } from 'react';
+'use no memo';
+// Theme colors (☀️ / 🌙) are read while rendering: React Compiler memoization would keep the old ones.
+
+import { useEffect, useRef, useState } from 'react';
 import {
   KeyboardAvoidingView,
   Modal,
   Pressable,
   ScrollView,
   StyleSheet,
+  Switch,
   Text,
   View,
   type ScrollViewInstance,
 } from 'react-native';
 
 import { DateField, TimeField } from '@/components/date-time-field';
-import { ActionButton, Card, colors, PageHeader, Screen, TextField } from '@/components/mvp-ui';
+import { ActionButton, Card, colors, PageHeader, Screen, TextField, themedStyles } from '@/components/mvp-ui';
 import { AgendaEventCard, AgendaEventEditor } from '@/components/agenda-event-editor';
 import { CancelClassSheet } from '@/components/cancel-class-sheet';
 import { useKeepFocusedInputVisible } from '@/components/keyboard';
@@ -25,6 +29,7 @@ import { agendaEventsOn, isAllDay, useAgendaEvents, type AgendaEvent } from '@/l
 import { useCalendarSync } from '@/lib/calendar-sync';
 import { suggestCourse, useClassroom } from '@/lib/classroom';
 import { addDays, formatDueInput, fromISODate, parseDueInput, toISODate } from '@/lib/dates';
+import { countryName, HOLIDAY_COUNTRIES, useHolidays } from '@/lib/holidays';
 import {
   findConflicts,
   occursOn,
@@ -39,8 +44,8 @@ import {
 } from '@/lib/schedule';
 import { LINK_KINDS, normalizeLink, useSubjectLinks } from '@/lib/subject-links';
 import { compareTimes, oneHourAfter, rangeProblem, toMinutes } from '@/lib/time';
+import { useThemeMode } from '@/lib/theme';
 
-const DANGER = '#C2453A';
 
 function mondayOf(date: Date) {
   return addDays(new Date(date.getFullYear(), date.getMonth(), date.getDate()), -((date.getDay() + 6) % 7));
@@ -64,6 +69,8 @@ function weekRangeLabel(start: Date) {
 type EditorState = { event: ClassEvent | null; defaultDate: string };
 
 export default function AgendaScreen() {
+  // ☀️ / 🌙: drawn again with the other colors.
+  useThemeMode();
   const { events, startScheduleUpdate, saveEvent, removeEvent } = useSchedule();
   const todayISO = toISODate();
   const [weekStart, setWeekStart] = useState(() => mondayOf(new Date()));
@@ -74,6 +81,12 @@ export default function AgendaScreen() {
   // The calendar's own events (not classes): created from the calendar card.
   const { agendaEvents, saveAgendaEvent, removeAgendaEvent } = useAgendaEvents();
   const [eventEditor, setEventEditor] = useState<{ event: AgendaEvent | null } | null>(null);
+  const { holidaysOn, loadYear } = useHolidays();
+  const weekEndYear = addDays(weekStart, 6).getFullYear();
+  useEffect(() => {
+    loadYear(weekStart.getFullYear());
+    loadYear(weekEndYear);
+  });
 
   const days = WEEKDAYS.map((weekday, index) => {
     const date = addDays(weekStart, index);
@@ -82,8 +95,9 @@ export default function AgendaScreen() {
     const count =
       eventsOn(events, iso).filter((e) => !e.cancelledDates?.includes(iso)).length +
       agendaEventsOn(agendaEvents, iso).length;
-    return { weekday, date, iso, count };
+    return { weekday, date, iso, count, holiday: holidaysOn(iso)[0]?.name };
   });
+  const dayHolidays = holidaysOn(selected);
   const dayEvents = eventsOn(events, selected);
   const dayAgendaEvents = agendaEventsOn(agendaEvents, selected);
   // Whole-day events first, then everything by start time.
@@ -140,9 +154,13 @@ export default function AgendaScreen() {
                 key={day.iso}
                 accessibilityRole="button"
                 accessibilityState={{ selected: isSelected }}
-                accessibilityLabel={`${WEEKDAY_LABELS[day.weekday]}, ${day.date.getDate()}, ${day.count} ${day.count === 1 ? 'evento' : 'eventos'}`}
+                accessibilityLabel={`${WEEKDAY_LABELS[day.weekday]}, ${day.date.getDate()}${day.holiday ? `, feriado: ${day.holiday}` : ''}, ${day.count} ${day.count === 1 ? 'evento' : 'eventos'}`}
                 onPress={() => setSelected(day.iso)}
-                style={[styles.day, isSelected ? styles.daySelected : null]}>
+                style={[
+                  styles.day,
+                  day.holiday && !isSelected ? styles.dayHoliday : null,
+                  isSelected ? styles.daySelected : null,
+                ]}>
                 <Text style={[styles.dayName, isSelected ? styles.onPrimary : null]}>
                   {SHORT_WEEKDAY_LABELS[day.weekday]}
                 </Text>
@@ -184,10 +202,15 @@ export default function AgendaScreen() {
             {selectedDate.toLocaleDateString('pt-BR', { day: 'numeric', month: 'long' })} ·{' '}
             {dayList.length} {dayList.length === 1 ? 'evento' : 'eventos'}
           </Text>
+          {dayHolidays.map((holiday) => (
+            <Text key={holiday.name} style={styles.holidayText}>
+              Feriado · {holiday.name}
+            </Text>
+          ))}
         </View>
       </View>
 
-      {dayList.length === 0 ? (
+      {dayList.length === 0 && dayHolidays.length === 0 ? (
         <Card style={styles.emptyCard}>
           <Text style={styles.secondaryText}>
             Nada marcado neste dia. Use “Novo evento”, no calendário, para adicionar um.
@@ -236,6 +259,8 @@ export default function AgendaScreen() {
         </View>
       </Card>
 
+      <HolidaysCard />
+
       {cancelling ? (
         <CancelClassSheet
           event={events.find((e) => e.id === cancelling.event.id) ?? cancelling.event}
@@ -276,6 +301,86 @@ export default function AgendaScreen() {
         />
       ) : null}
     </Screen>
+  );
+}
+
+/** National holidays: on or off, and the country (automatic or chosen). */
+function HolidaysCard() {
+  const { enabled, country, isAutomatic, setEnabled, setCountry } = useHolidays();
+  const [isPicking, setIsPicking] = useState(false);
+
+  return (
+    <Card style={styles.holidaysCard}>
+      <View style={styles.holidaysHeader}>
+        <View style={styles.dayHeaderCopy}>
+          <Text style={styles.sectionTitle}>Feriados nacionais</Text>
+          {enabled ? (
+            <Text style={styles.secondaryText}>
+              {countryName(country)}
+              {isAutomatic ? ' · automático, pela sua conta Google' : ''}
+            </Text>
+          ) : (
+            <Text style={styles.secondaryText}>Desligados</Text>
+          )}
+        </View>
+        <Switch
+          accessibilityLabel="Mostrar feriados nacionais"
+          value={enabled}
+          onValueChange={(value) => {
+            setEnabled(value).catch(() => null);
+            if (!value) setIsPicking(false);
+          }}
+          trackColor={{ false: colors.silver, true: colors.primary }}
+          thumbColor="#FFFFFF"
+        />
+      </View>
+
+      {enabled ? (
+        <Pressable accessibilityRole="button" onPress={() => setIsPicking((open) => !open)} hitSlop={6}>
+          <Text style={styles.todayLink}>{isPicking ? 'Fechar' : 'Trocar país'}</Text>
+        </Pressable>
+      ) : null}
+
+      {enabled && isPicking ? (
+        <View style={styles.countryList}>
+          <CountryChip
+            label="Automático"
+            isSelected={isAutomatic}
+            onPress={() => {
+              setCountry(null).catch(() => null);
+              setIsPicking(false);
+            }}
+          />
+          {HOLIDAY_COUNTRIES.map((option) => (
+            <CountryChip
+              key={option.code}
+              label={option.name}
+              isSelected={!isAutomatic && option.code === country}
+              onPress={() => {
+                setCountry(option.code).catch(() => null);
+                setIsPicking(false);
+              }}
+            />
+          ))}
+        </View>
+      ) : null}
+    </Card>
+  );
+}
+
+function CountryChip({ label, isSelected, onPress }: { label: string; isSelected: boolean; onPress: () => void }) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityState={{ selected: isSelected }}
+      onPress={onPress}
+      style={({ pressed }) => [
+        styles.countryChip,
+        isSelected ? styles.countryChipSelected : null,
+        pressed ? styles.pressed : null,
+      ]}>
+      <Text style={[styles.countryChipText, isSelected ? styles.countryChipTextSelected : null]}>{label}</Text>
+    </Pressable>
   );
 }
 
@@ -857,7 +962,7 @@ function Chip({
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyles(() => ({
   calendarCard: {
     padding: 14,
     gap: 14,
@@ -909,6 +1014,47 @@ const styles = StyleSheet.create({
   },
   daySelected: {
     backgroundColor: colors.primary,
+  },
+  dayHoliday: {
+    backgroundColor: colors.tintSky,
+  },
+  holidayText: {
+    color: colors.skyText,
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  holidaysCard: {
+    gap: 10,
+  },
+  holidaysHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  countryList: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  countryChip: {
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+  },
+  countryChipSelected: {
+    borderColor: colors.primary,
+    backgroundColor: colors.primarySoft,
+  },
+  countryChipText: {
+    color: colors.muted,
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  countryChipTextSelected: {
+    color: colors.ink,
   },
   dayName: {
     color: colors.muted,
@@ -1004,7 +1150,7 @@ const styles = StyleSheet.create({
     textDecorationLine: 'line-through',
   },
   cancelledTag: {
-    color: DANGER,
+    color: colors.danger,
     fontSize: 12,
     fontWeight: '700',
   },
@@ -1031,7 +1177,7 @@ const styles = StyleSheet.create({
   eventStart: {
     color: colors.ink,
     fontSize: 15,
-    fontWeight: '800',
+    fontWeight: '700',
   },
   eventEnd: {
     color: colors.muted,
@@ -1071,12 +1217,12 @@ const styles = StyleSheet.create({
     backgroundColor: colors.primarySoft,
   },
   tagManual: {
-    color: '#0A7F8C',
-    backgroundColor: '#DDF9FA',
+    color: colors.cyanText,
+    backgroundColor: colors.tintCyan,
   },
   tagNeutral: {
     color: colors.muted,
-    backgroundColor: '#EEF3F6',
+    backgroundColor: colors.subtle,
   },
   editHint: {
     color: colors.primary,
@@ -1095,7 +1241,7 @@ const styles = StyleSheet.create({
     lineHeight: 20,
   },
   errorText: {
-    color: DANGER,
+    color: colors.danger,
     fontSize: 14,
   },
   popupLayer: {
@@ -1117,7 +1263,7 @@ const styles = StyleSheet.create({
     borderRadius: 20,
     backgroundColor: colors.surface,
     borderTopWidth: 4,
-    borderTopColor: DANGER,
+    borderTopColor: colors.danger,
   },
   conflictList: {
     gap: 8,
@@ -1126,7 +1272,7 @@ const styles = StyleSheet.create({
     gap: 2,
     padding: 10,
     borderRadius: 12,
-    backgroundColor: '#FBEAE8',
+    backgroundColor: colors.dangerSoft,
   },
   conflictTitle: {
     color: colors.ink,
@@ -1224,7 +1370,7 @@ const styles = StyleSheet.create({
     gap: 10,
     padding: 12,
     borderRadius: 12,
-    backgroundColor: '#FBEAE8',
+    backgroundColor: colors.dangerSoft,
   },
   confirmText: {
     color: colors.ink,
@@ -1232,8 +1378,8 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   deleteChip: {
-    backgroundColor: DANGER,
-    borderColor: DANGER,
+    backgroundColor: colors.danger,
+    borderColor: colors.danger,
   },
   deleteChipText: {
     color: colors.surface,
@@ -1245,8 +1391,8 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
   },
   deleteLinkText: {
-    color: DANGER,
+    color: colors.danger,
     fontSize: 15,
     fontWeight: '700',
   },
-});
+}));

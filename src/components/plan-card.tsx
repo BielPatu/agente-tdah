@@ -1,8 +1,11 @@
+'use no memo';
+// Theme colors (☀️ / 🌙) are read while rendering: React Compiler memoization would keep the old ones.
+
 import { useSQLiteContext } from 'expo-sqlite';
 import { useEffect, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, Text, View } from 'react-native';
 
-import { ActionButton, Card, colors } from '@/components/mvp-ui';
+import { ActionButton, brand, Card, colors, themedStyles } from '@/components/mvp-ui';
 import { CURRENT_PLAN, FREE_PLAN, PLUS_PLAN, type PlanFeature } from '@/lib/plans';
 
 /** Set when the student asks to hear about Atente Plus; kept on this device. */
@@ -120,7 +123,13 @@ function FeatureRow({ feature }: { feature: PlanFeature }) {
   );
 }
 
-const styles = StyleSheet.create({
+/**
+ * The Plus card is always the brand's dark navy, in both modes: its colors come from `brand`
+ * (fixed), not from the theme, so the text stays readable.
+ */
+const ON_NAVY = '#FFFFFF';
+
+const styles = themedStyles(() => ({
   headerRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -150,12 +159,12 @@ const styles = StyleSheet.create({
     backgroundColor: colors.primarySoft,
   },
   badgePlus: {
-    color: colors.navy,
-    backgroundColor: colors.mint,
+    color: brand.navy,
+    backgroundColor: brand.mint,
   },
   badgeSoon: {
-    color: colors.navy,
-    backgroundColor: colors.mint,
+    color: brand.navy,
+    backgroundColor: brand.mint,
   },
   includedList: {
     gap: 6,
@@ -166,22 +175,22 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   plusCard: {
-    backgroundColor: colors.navy,
-    borderColor: colors.navySoft,
+    backgroundColor: brand.navy,
+    borderColor: brand.navySoft,
   },
   plusTitle: {
-    color: colors.surface,
+    color: ON_NAVY,
     fontSize: 19,
-    fontWeight: '800',
+    fontWeight: '700',
   },
   plusTagline: {
-    color: colors.sky,
+    color: brand.sky,
     fontSize: 15,
     lineHeight: 21,
     fontWeight: '600',
   },
   plusBody: {
-    color: colors.silver,
+    color: brand.silver,
     fontSize: 13,
     lineHeight: 19,
   },
@@ -198,7 +207,7 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: colors.navySoft,
+    backgroundColor: brand.navySoft,
   },
   featureEmoji: {
     fontSize: 19,
@@ -208,7 +217,7 @@ const styles = StyleSheet.create({
     gap: 2,
   },
   featureTitle: {
-    color: colors.surface,
+    color: ON_NAVY,
     fontSize: 15,
     fontWeight: '700',
   },
@@ -217,7 +226,7 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
   },
   toggleText: {
-    color: colors.mint,
+    color: brand.mint,
     fontSize: 14,
     fontWeight: '700',
   },
@@ -225,11 +234,11 @@ const styles = StyleSheet.create({
     gap: 4,
     padding: 12,
     borderRadius: 14,
-    backgroundColor: colors.navySoft,
+    backgroundColor: brand.navySoft,
   },
   interestTitle: {
-    color: colors.mint,
+    color: brand.mint,
     fontSize: 15,
     fontWeight: '700',
   },
-});
+}));

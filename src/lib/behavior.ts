@@ -85,6 +85,19 @@ export async function saveDayItems(db: SQLiteDatabase, day: string, items: DayIt
 }
 
 /**
+ * Marks one item of a past day (✓ done, ✕ skipped, or back to not marked). Also for items the
+ * day had but that were never recorded (the app wasn't opened that day).
+ */
+export async function setDayItemStatus(db: SQLiteDatabase, item: DayItemRecord) {
+  await db.runAsync(
+    `INSERT INTO day_items (day, item_id, kind, sub, title, start_min, end_min, status, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+     ON CONFLICT (day, item_id) DO UPDATE SET status = excluded.status, updated_at = excluded.updated_at`,
+    [item.day, item.itemId, item.kind, item.sub ?? null, item.title, item.start, item.end, item.status],
+  );
+}
+
+/**
  * The database connection was closed under us: the SQLiteProvider reopens it on reload and
  * after Fast Refresh of db.ts. The next change writes again, so this isn't worth an error.
  */

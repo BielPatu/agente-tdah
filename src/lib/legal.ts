@@ -67,6 +67,9 @@ export const PRIVACY_POLICY: LegalSection[] = [
       '• Google Gemini (só se você escolher a leitura com IA): a imagem da grade é enviada para leitura, sem ' +
       'retenção pelo Google. O resultado fica temporariamente na memória do nosso servidor, identificado apenas ' +
       'por um código da imagem, para não cobrar duas vezes pela mesma leitura.\n' +
+      '• Nager.Date (feriados na Agenda, se ligados): o app baixa a lista de feriados nacionais enviando só o ' +
+      'código do país e o ano. Nenhum dado seu ou da sua conta é enviado. O país é sugerido pelo idioma da sua ' +
+      'conta Google ou do aparelho, e você pode trocá-lo na Agenda.\n' +
       'Os servidores do Google podem ficar fora do Brasil (transferência internacional, LGPD art. 33), ' +
       'sob as garantias contratuais do Google.',
   },

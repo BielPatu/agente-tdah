@@ -1,7 +1,10 @@
-import { useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+'use no memo';
+// Theme colors (☀️ / 🌙) are read while rendering: React Compiler memoization would keep the old ones.
 
-import { ActionButton, colors } from '@/components/mvp-ui';
+import { useState } from 'react';
+import { ActivityIndicator, Pressable, Text, View } from 'react-native';
+
+import { ActionButton, colors, themedStyles } from '@/components/mvp-ui';
 import { backupErrorMessage, useBackup, type FoundBackup } from '@/lib/backup';
 
 export function backupDateLabel(iso: string) {
@@ -238,7 +241,7 @@ export function RestoreOffer() {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyles(() => ({
   box: {
     gap: 10,
   },
@@ -281,7 +284,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     borderRadius: 14,
-    backgroundColor: '#C2453A',
+    backgroundColor: colors.danger,
   },
   dangerText: {
     color: colors.surface,
@@ -292,12 +295,12 @@ const styles = StyleSheet.create({
     opacity: 0.75,
   },
   ok: {
-    color: '#2E7D4F',
+    color: colors.success,
     fontSize: 14,
     fontWeight: '600',
   },
   error: {
-    color: '#C2453A',
+    color: colors.danger,
     fontSize: 14,
     lineHeight: 20,
   },
@@ -306,7 +309,7 @@ const styles = StyleSheet.create({
     padding: 18,
     borderRadius: 20,
     borderWidth: 1,
-    borderColor: '#C6E6F5',
+    borderColor: colors.infoBorder,
     backgroundColor: colors.primarySoft,
   },
   offerTitle: {
@@ -314,4 +317,4 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: '700',
   },
-});
+}));

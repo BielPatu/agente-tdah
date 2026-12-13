@@ -1,10 +1,13 @@
+'use no memo';
+// Theme colors (☀️ / 🌙) are read while rendering: React Compiler memoization would keep the old ones.
+
 import Constants from 'expo-constants';
 import { Image } from 'expo-image';
 import { useSQLiteContext } from 'expo-sqlite';
 import { useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Pressable, Text, TextInput, View } from 'react-native';
 
-import { ActionButton, Card, colors, PageHeader, Screen } from '@/components/mvp-ui';
+import { ActionButton, Card, colors, PageHeader, Screen, themedStyles } from '@/components/mvp-ui';
 import { MyBoard } from '@/components/my-board';
 import { PermissionsCard } from '@/components/permissions-card';
 import { PlanCard } from '@/components/plan-card';
@@ -14,8 +17,8 @@ import { backupErrorMessage, useBackup } from '@/lib/backup';
 import { useCalendarSync } from '@/lib/calendar-sync';
 import { clearPersonalData } from '@/lib/db';
 import { MAX_NAME_LENGTH, useProfile } from '@/lib/profile';
+import { useThemeMode } from '@/lib/theme';
 
-const DANGER = '#C2453A';
 
 function initials(name: string) {
   const parts = name.trim().split(/\s+/);
@@ -32,6 +35,8 @@ function sessionLabel(session: AuthSession) {
 }
 
 export default function ProfileScreen() {
+  // ☀️ / 🌙: drawn again with the other colors.
+  useThemeMode();
   const { user, session, signOut, disconnectGoogle } = useAuth();
   const db = useSQLiteContext();
   const { disable: disableCalendarSync } = useCalendarSync();
@@ -264,7 +269,7 @@ function IdentityCard({ email, isDemo }: { email: string; isDemo: boolean }) {
             autoCapitalize="words"
             maxLength={MAX_NAME_LENGTH}
             placeholder={googleName || 'Seu nome'}
-            placeholderTextColor="#8A9AA4"
+            placeholderTextColor={colors.placeholder}
             returnKeyType="done"
             value={draftName}
             onChangeText={setDraftName}
@@ -332,7 +337,7 @@ function InfoRow({ label, value }: { label: string; value: string }) {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyles(() => ({
   identityRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -354,7 +359,7 @@ const styles = StyleSheet.create({
   avatarBadgeText: {
     color: colors.surface,
     fontSize: 13,
-    fontWeight: '800',
+    fontWeight: '700',
   },
   editLink: {
     color: colors.primary,
@@ -396,7 +401,7 @@ const styles = StyleSheet.create({
   avatarInitials: {
     color: colors.primary,
     fontSize: 26,
-    fontWeight: '800',
+    fontWeight: '700',
   },
   identityText: {
     flex: 1,
@@ -458,7 +463,7 @@ const styles = StyleSheet.create({
     gap: 10,
     padding: 12,
     borderRadius: 12,
-    backgroundColor: '#FBEAE8',
+    backgroundColor: colors.dangerSoft,
   },
   confirmText: {
     color: colors.ink,
@@ -480,7 +485,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     borderRadius: 14,
-    backgroundColor: DANGER,
+    backgroundColor: colors.danger,
   },
   dangerButtonText: {
     color: colors.surface,
@@ -495,12 +500,12 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
   },
   linkButtonText: {
-    color: DANGER,
+    color: colors.danger,
     fontSize: 15,
     fontWeight: '700',
   },
   errorText: {
-    color: DANGER,
+    color: colors.danger,
     fontSize: 14,
   },
   footnote: {
@@ -508,4 +513,4 @@ const styles = StyleSheet.create({
     fontSize: 12,
     textAlign: 'center',
   },
-});
+}));

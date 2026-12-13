@@ -1,12 +1,22 @@
+'use no memo';
+// Theme colors (☀️ / 🌙) are read while rendering: React Compiler memoization would keep the old ones.
+
 import { useSQLiteContext } from 'expo-sqlite';
 import { useEffect, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, Text, View } from 'react-native';
 
 import { CalendarDialog } from '@/components/date-time-field';
-import { colors } from '@/components/mvp-ui';
+import { colors, themedStyles } from '@/components/mvp-ui';
 import { useActivities, type Activity } from '@/lib/activities';
 import { useBusyEvents } from '@/lib/agenda-events';
-import { firstRecordedDay, isClosedDatabaseError, loadDayItems, type DayItemRecord } from '@/lib/behavior';
+import {
+  firstRecordedDay,
+  isClosedDatabaseError,
+  loadDayItems,
+  setDayItemStatus,
+  type DayItemRecord,
+  type DayItemStatus,
+} from '@/lib/behavior';
 import { addDays, formatDeadline, fromISODate, toISODate } from '@/lib/dates';
 import { emojiOr } from '@/lib/emoji';
 import { useRoutine } from '@/lib/routine';
@@ -119,27 +129,32 @@ function NavButton({
 }
 
 const STATUS = {
-  done: { icon: '✓', label: 'feito', color: '#2E7D4F' },
-  skipped: { icon: '✕', label: 'removido', color: '#C2453A' },
-  pending: { icon: '·', label: 'não marcado', color: colors.muted },
+  done: { icon: '✓', label: 'feito' },
+  skipped: { icon: '✕', label: 'não feito' },
+  pending: { icon: '', label: 'não marcado' },
 } as const;
 
-type Row = { key: string; start: number; end: number; title: string; status?: DayItemRecord['status'] };
+type Row = { key: string; start: number; end: number; title: string; record?: DayItemRecord };
 
 /**
- * Hoje for a day other than today. Past days: what the day had and what was checked off (✓
- * done, ✕ removed). Future days: what is planned (classes, events, routine). Both list the
- * activities due that day.
+ * Hoje for a day other than today. Past days: what the day had and how it was marked; tapping
+ * an item shows "Feito" / "Não feito", to fix what wasn't marked in time. Future days: what is
+ * planned (classes, events, routine). Both list the activities due that day, which can be
+ * checked off the same way.
  */
 export function OtherDay({ day, today, onBackToToday }: { day: string; today: string; onBackToToday: () => void }) {
   const db = useSQLiteContext();
   const events = useBusyEvents();
   const { routine } = useRoutine();
-  const { activities } = useActivities();
+  const { activities, updateActivity } = useActivities();
   const isPast = day < today;
   // Loaded with the day they belong to: another day's list means this one is still loading.
   const [loaded, setLoaded] = useState<{ day: string; items: DayItemRecord[] } | null>(null);
   const records = loaded?.day === day ? loaded.items : null;
+  // The item whose options are showing (one at a time), with the day it belongs to.
+  const [selected, setSelected] = useState<{ day: string; key: string } | null>(null);
+  const openKey = selected?.day === day ? selected.key : null;
+  const toggleOpen = (key: string) => setSelected(openKey === key ? null : { day, key });
 
   useEffect(() => {
     if (!isPast) return;
@@ -156,15 +171,48 @@ export function OtherDay({ day, today, onBackToToday }: { day: string; today: st
     };
   }, [db, day, isPast]);
 
+  const planned = buildTodayItems(events, routine, todayWeekday(fromISODate(day)), day);
+  // A past day the app didn't record (it wasn't opened): what the routine and the agenda had
+  // for it, not marked yet, so it can still be checked off.
+  const mealKind = new Map(routine.meals.map((meal) => [`meal-${meal.id}`, meal.kind]));
+  const pastRecords: DayItemRecord[] | null = !records
+    ? null
+    : records.length
+      ? records
+      : planned.map((item) => ({
+          day,
+          itemId: item.id,
+          kind: item.kind,
+          sub: mealKind.get(item.id),
+          title: item.title,
+          start: item.start,
+          end: item.end,
+          status: 'pending',
+        }));
+
+  function mark(record: DayItemRecord, status: DayItemStatus) {
+    if (!pastRecords) return;
+    // Tapping the same mark again takes it off.
+    const next: DayItemRecord = { ...record, status: record.status === status ? 'pending' : status };
+    setLoaded({ day, items: pastRecords.map((item) => (item.itemId === next.itemId ? next : item)) });
+    setDayItemStatus(db, next).catch((error) => {
+      if (!isClosedDatabaseError(error)) console.error('[day-browser] failed to mark item', error);
+      // Back to what is saved.
+      loadDayItems(db, day)
+        .then((items) => setLoaded({ day, items }))
+        .catch(() => null);
+    });
+  }
+
   const rows: Row[] = isPast
-    ? (records ?? []).map((item) => ({
+    ? (pastRecords ?? []).map((item) => ({
         key: item.itemId,
         start: item.start,
         end: item.end,
         title: item.title,
-        status: item.status,
+        record: item,
       }))
-    : buildTodayItems(events, routine, todayWeekday(fromISODate(day)), day).map((item) => ({
+    : planned.map((item) => ({
         key: item.id,
         start: item.start,
         end: item.end,
@@ -173,7 +221,8 @@ export function OtherDay({ day, today, onBackToToday }: { day: string; today: st
   const due = activities
     .filter((activity) => activity.dueDate === day)
     .sort((a, b) => compareTimes(a.dueTime, b.dueTime));
-  const done = rows.filter((row) => row.status === 'done').length;
+  const done = rows.filter((row) => row.record?.status === 'done').length;
+  const canEdit = isPast || due.length > 0;
 
   return (
     <View style={styles.dayView}>
@@ -198,7 +247,14 @@ export function OtherDay({ day, today, onBackToToday }: { day: string; today: st
         <View style={styles.block}>
           <Text style={styles.blockTitle}>Entregas do dia</Text>
           {due.map((activity) => (
-            <DueRow key={activity.id} activity={activity} today={today} />
+            <DueRow
+              key={activity.id}
+              activity={activity}
+              today={today}
+              isOpen={openKey === `due-${activity.id}`}
+              onPress={() => toggleOpen(`due-${activity.id}`)}
+              onToggle={() => updateActivity(activity.id, { completed: !activity.completed })}
+            />
           ))}
         </View>
       ) : null}
@@ -207,25 +263,61 @@ export function OtherDay({ day, today, onBackToToday }: { day: string; today: st
         <View style={styles.block}>
           <Text style={styles.blockTitle}>{isPast ? 'Como foi o dia' : 'Agenda'}</Text>
           {rows.map((row) => {
-            const status = row.status ? STATUS[row.status] : null;
+            const record = row.record;
+            const time = `${formatMinutes(row.start)}${row.end > row.start ? `–${formatMinutes(row.end)}` : ''}`;
+            if (!record) {
+              return (
+                <View key={row.key} style={styles.row}>
+                  <Text style={styles.time}>{time}</Text>
+                  <Text style={styles.rowTitle} numberOfLines={2}>
+                    {row.title}
+                  </Text>
+                </View>
+              );
+            }
+            const isOpen = openKey === row.key;
             return (
-              <View
-                key={row.key}
-                accessible
-                accessibilityLabel={`${formatMinutes(row.start)}, ${row.title}${status ? `, ${status.label}` : ''}`}
-                style={styles.row}>
-                <Text style={styles.time}>
-                  {formatMinutes(row.start)}
-                  {row.end > row.start ? `–${formatMinutes(row.end)}` : ''}
-                </Text>
-                <Text style={[styles.rowTitle, row.status === 'done' ? styles.rowDone : null]} numberOfLines={2}>
-                  {row.title}
-                </Text>
-                {status ? <Text style={[styles.status, { color: status.color }]}>{status.icon}</Text> : null}
+              <View key={row.key}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityState={{ expanded: isOpen }}
+                  accessibilityLabel={`${time}, ${row.title}, ${STATUS[record.status].label}. Toque para ${isOpen ? 'fechar' : 'corrigir'}`}
+                  onPress={() => toggleOpen(row.key)}
+                  style={({ pressed }) => [styles.row, isOpen ? styles.rowOpen : null, pressed ? styles.pressed : null]}>
+                  <Text style={styles.time}>{time}</Text>
+                  <Text
+                    style={[
+                      styles.rowTitle,
+                      record.status === 'done' ? styles.rowDone : null,
+                      record.status === 'skipped' ? styles.rowSkipped : null,
+                    ]}
+                    numberOfLines={2}>
+                    {row.title}
+                  </Text>
+                  <Text style={styles.status}>{STATUS[record.status].icon}</Text>
+                </Pressable>
+                {isOpen ? (
+                  <View style={styles.options}>
+                    <OptionButton
+                      label="Feito"
+                      selected={record.status === 'done'}
+                      onPress={() => mark(record, 'done')}
+                    />
+                    <OptionButton
+                      label="Não feito"
+                      selected={record.status === 'skipped'}
+                      onPress={() => mark(record, 'skipped')}
+                    />
+                  </View>
+                ) : null}
               </View>
             );
           })}
         </View>
+      ) : null}
+
+      {canEdit && (rows.some((row) => row.record) || due.length > 0) ? (
+        <Text style={styles.hint}>Toque num item para corrigir.</Text>
       ) : null}
 
       <Pressable
@@ -238,19 +330,57 @@ export function OtherDay({ day, today, onBackToToday }: { day: string; today: st
   );
 }
 
-function DueRow({ activity, today }: { activity: Activity; today: string }) {
+/** A quiet choice under an open item; tapping the chosen one again takes the mark off. */
+function OptionButton({ label, selected, onPress }: { label: string; selected: boolean; onPress: () => void }) {
+  return (
+    <Pressable
+      accessibilityRole="checkbox"
+      accessibilityState={{ checked: selected }}
+      accessibilityLabel={selected ? `${label}, marcado. Toque para desmarcar` : `Marcar como ${label.toLowerCase()}`}
+      onPress={onPress}
+      style={({ pressed }) => [styles.option, selected ? styles.optionSelected : null, pressed ? styles.pressed : null]}>
+      <Text style={[styles.optionText, selected ? styles.optionTextSelected : null]}>
+        {selected ? '✓ ' : ''}
+        {label}
+      </Text>
+    </Pressable>
+  );
+}
+
+function DueRow({
+  activity,
+  today,
+  isOpen,
+  onPress,
+  onToggle,
+}: {
+  activity: Activity;
+  today: string;
+  isOpen: boolean;
+  onPress: () => void;
+  onToggle: () => void;
+}) {
   const late = !activity.completed && activity.dueDate < today;
   return (
-    <View style={styles.row}>
-      <Text style={styles.time}>{activity.dueTime ?? 'dia'}</Text>
-      <Text style={[styles.rowTitle, activity.completed ? styles.rowDone : null]} numberOfLines={2}>
-        {emojiOr(activity.emoji, 'activity')} {activity.name}
-      </Text>
-      <Text
-        style={[styles.status, { color: activity.completed ? STATUS.done.color : late ? STATUS.skipped.color : colors.muted }]}
-        accessibilityLabel={activity.completed ? 'concluída' : late ? 'atrasada' : 'pendente'}>
-        {activity.completed ? '✓' : late ? '!' : '·'}
-      </Text>
+    <View>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ expanded: isOpen }}
+        accessibilityLabel={`${activity.name}, ${activity.completed ? 'concluída' : late ? 'atrasada' : 'pendente'}. Toque para ${isOpen ? 'fechar' : 'corrigir'}`}
+        onPress={onPress}
+        style={({ pressed }) => [styles.row, isOpen ? styles.rowOpen : null, pressed ? styles.pressed : null]}>
+        <Text style={styles.time}>{activity.dueTime ?? 'dia'}</Text>
+        <Text style={[styles.rowTitle, activity.completed ? styles.rowDone : null]} numberOfLines={2}>
+          {emojiOr(activity.emoji, 'activity')} {activity.name}
+          {late ? <Text style={styles.late}> · atrasada</Text> : null}
+        </Text>
+        <Text style={styles.status}>{activity.completed ? '✓' : ''}</Text>
+      </Pressable>
+      {isOpen ? (
+        <View style={styles.options}>
+          <OptionButton label="Concluída" selected={activity.completed} onPress={onToggle} />
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -268,7 +398,7 @@ function dayTitle(iso: string) {
   return label === 'Ontem' || label === 'Amanhã' ? `${label} · ${weekday}, ${dayMonth}` : `${weekday}, ${dayMonth}`;
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyles(() => ({
   nav: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -331,7 +461,7 @@ const styles = StyleSheet.create({
   dayTitle: {
     color: colors.ink,
     fontSize: 22,
-    fontWeight: '800',
+    fontWeight: '700',
     textTransform: 'capitalize',
   },
   muted: {
@@ -355,7 +485,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    minHeight: 32,
+    minHeight: 40,
   },
   time: {
     width: 92,
@@ -371,11 +501,56 @@ const styles = StyleSheet.create({
   rowDone: {
     color: colors.muted,
   },
+  rowSkipped: {
+    color: colors.muted,
+    textDecorationLine: 'line-through',
+  },
+  late: {
+    color: colors.muted,
+  },
+  rowOpen: {
+    borderRadius: 10,
+    backgroundColor: colors.background,
+  },
+  options: {
+    flexDirection: 'row',
+    gap: 8,
+    paddingLeft: 102,
+    paddingTop: 4,
+    paddingBottom: 8,
+  },
+  option: {
+    minHeight: 34,
+    justifyContent: 'center',
+    paddingHorizontal: 14,
+    borderRadius: 17,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+  },
+  optionSelected: {
+    borderColor: colors.silver,
+    backgroundColor: colors.background,
+  },
+  optionText: {
+    color: colors.muted,
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  optionTextSelected: {
+    color: colors.ink,
+  },
   status: {
     width: 18,
     textAlign: 'center',
-    fontSize: 15,
-    fontWeight: '800',
+    color: colors.muted,
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  hint: {
+    color: colors.muted,
+    fontSize: 13,
+    textAlign: 'center',
   },
   backButton: {
     alignSelf: 'center',
@@ -396,4 +571,4 @@ const styles = StyleSheet.create({
   pressed: {
     opacity: 0.7,
   },
-});
+}));

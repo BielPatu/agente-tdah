@@ -1,11 +1,14 @@
+'use no memo';
+// Theme colors (☀️ / 🌙) are read while rendering: React Compiler memoization would keep the old ones.
+
 import * as ImagePicker from 'expo-image-picker';
 import { Children, isValidElement, useEffect, useState, type ReactNode } from 'react';
-import { AppState, Linking, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { AppState, Linking, Platform, Pressable, Text, View } from 'react-native';
 
 import { BackupSection } from '@/components/backup-section';
 import { CalendarSyncCard } from '@/components/calendar-sync-card';
 import { ExactAlarmCard } from '@/components/exact-alarm-card';
-import { ActionButton, Card, colors } from '@/components/mvp-ui';
+import { ActionButton, brand, Card, colors, themedStyles } from '@/components/mvp-ui';
 import { isAlarmAvailable } from '@/lib/alarm';
 import { useAuth } from '@/lib/auth';
 import { useBackup } from '@/lib/backup';
@@ -229,8 +232,9 @@ function PermissionItem({
         <Text style={styles.title} numberOfLines={1}>
           {title}
         </Text>
-        <View style={[styles.badge, granted ? styles.badgeOn : styles.badgeOff]}>
-          <Text style={[styles.badgeText, granted ? styles.badgeTextOn : styles.badgeTextOff]}>
+        <View style={styles.badge}>
+          <View style={[styles.badgeDot, granted ? styles.badgeDotOn : styles.badgeDotOff]} />
+          <Text style={styles.badgeText}>
             {granted ? 'Permitido' : 'Desligado'}
           </Text>
         </View>
@@ -245,7 +249,7 @@ function Action(props: { label: string; onPress: () => void; disabled?: boolean 
   return <ActionButton variant="secondary" {...props} />;
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyles(() => ({
   header: {
     gap: 4,
   },
@@ -287,32 +291,36 @@ const styles = StyleSheet.create({
     fontSize: 14,
     lineHeight: 20,
   },
+  /** A small dot and a quiet word: menta (#8CE999) when allowed, prata (#C1CCD2) when off. */
   badge: {
-    paddingHorizontal: 10,
-    paddingVertical: 3,
-    borderRadius: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
   },
-  badgeOn: {
-    backgroundColor: '#EAFBEF',
+  badgeDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
   },
-  badgeOff: {
-    backgroundColor: colors.accentSoft,
+  badgeDotOn: {
+    backgroundColor: brand.mint,
+  },
+  badgeDotOff: {
+    borderWidth: 1.5,
+    borderColor: brand.silver,
   },
   badgeText: {
+    color: colors.muted,
     fontSize: 12,
-    fontWeight: '700',
+    fontWeight: '600',
   },
-  badgeTextOn: {
-    color: '#2E7D4F',
-  },
-  badgeTextOff: {
-    color: colors.accent,
-  },
+
+
   pressed: {
     opacity: 0.7,
   },
   error: {
-    color: '#C2453A',
+    color: colors.danger,
     fontSize: 14,
   },
-});
+}));

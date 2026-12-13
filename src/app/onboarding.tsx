@@ -1,12 +1,15 @@
+'use no memo';
+// Theme colors (☀️ / 🌙) are read while rendering: React Compiler memoization would keep the old ones.
+
 import { Image } from 'expo-image';
 import { useEffect, useEffectEvent, useState } from 'react';
-import { BackHandler, Pressable, StyleSheet, Text, View } from 'react-native';
+import { BackHandler, Pressable, Text, View } from 'react-native';
 
 import { AlarmButton } from '@/components/alarm-button';
 import { BackupSection, RestoreOffer } from '@/components/backup-section';
 import { ClassroomSuggestion } from '@/components/classroom-ui';
 import { TimeField } from '@/components/date-time-field';
-import { ActionButton, AppLogo, Card, colors, PageHeader, Screen, TextField } from '@/components/mvp-ui';
+import { ActionButton, AppLogo, Card, colors, PageHeader, Screen, TextField, themedStyles } from '@/components/mvp-ui';
 import { ScheduleImport } from '@/components/schedule-import';
 import { WeekdayPicker } from '@/components/weekday-picker';
 import { createAlarm, isAlarmAvailable } from '@/lib/alarm';
@@ -28,6 +31,7 @@ import {
 import { useSchedule } from '@/lib/schedule';
 import { SHORT_WEEKDAY_LABELS, WEEKDAYS, type Weekday } from '@/lib/schedule-model';
 import { rangeProblem, tidyTime, toMinutes } from '@/lib/time';
+import { useThemeMode } from '@/lib/theme';
 
 const STEP_COUNT = ONBOARDING_STEPS.length;
 
@@ -53,6 +57,8 @@ function daysLabel(days: Weekday[]) {
  * comes back to the same screen.
  */
 export default function OnboardingScreen() {
+  // ☀️ / 🌙: drawn again with the other colors.
+  useThemeMode();
   const { step, goTo, finish } = useOnboarding();
   const index = ONBOARDING_STEPS.indexOf(step);
   // The timetable reader, opened from the classes screen.
@@ -664,7 +670,7 @@ function DoneStep({ onFinish }: { onFinish: () => void }) {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyles(() => ({
   flexOne: {
     flex: 1,
   },
@@ -734,12 +740,12 @@ const styles = StyleSheet.create({
     lineHeight: 20,
   },
   error: {
-    color: '#C2453A',
+    color: colors.danger,
     fontSize: 14,
     lineHeight: 20,
   },
   ok: {
-    color: '#2E7D4F',
+    color: colors.success,
     fontSize: 15,
     fontWeight: '700',
   },
@@ -784,7 +790,7 @@ const styles = StyleSheet.create({
   },
   doneCard: {
     backgroundColor: colors.yellow,
-    borderColor: '#CDEFD6',
+    borderColor: colors.mint,
   },
   option: {
     flexDirection: 'row',
@@ -855,7 +861,7 @@ const styles = StyleSheet.create({
   removeText: {
     color: colors.muted,
     fontSize: 14,
-    fontWeight: '800',
+    fontWeight: '700',
   },
   form: {
     gap: 12,
@@ -890,9 +896,9 @@ const styles = StyleSheet.create({
   checkboxMark: {
     color: colors.surface,
     fontSize: 14,
-    fontWeight: '800',
+    fontWeight: '700',
   },
   pressed: {
     opacity: 0.7,
   },
-});
+}));

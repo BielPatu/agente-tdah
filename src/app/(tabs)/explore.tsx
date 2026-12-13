@@ -1,11 +1,14 @@
+'use no memo';
+// Theme colors (☀️ / 🌙) are read while rendering: React Compiler memoization would keep the old ones.
+
 import { useLocalSearchParams } from 'expo-router';
 import { useMemo, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, Text, View } from 'react-native';
 
 import { ActivityHistory } from '@/components/activity-history';
 import { ActivityForm, dayLabel, slotLabel, type ActivityDefaults } from '@/components/activity-form';
 import { LinkButtons, LinkedText } from '@/components/linked-text';
-import { ActionButton, Card, colors, PageHeader, Screen } from '@/components/mvp-ui';
+import { ActionButton, Card, colors, PageHeader, Screen, themedStyles } from '@/components/mvp-ui';
 import { SubjectLinkButtons } from '@/components/subject-link-buttons';
 import { useActivities, type Activity } from '@/lib/activities';
 import { useBusyEvents } from '@/lib/agenda-events';
@@ -16,8 +19,11 @@ import { planFocus, type FocusSuggestion } from '@/lib/focus-plan';
 import { formatFocus } from '@/lib/focus-time';
 import { useRoutine } from '@/lib/routine';
 import { compareTimes } from '@/lib/time';
+import { useThemeMode } from '@/lib/theme';
 
 export default function ActivitiesScreen() {
+  // ☀️ / 🌙: drawn again with the other colors.
+  useThemeMode();
   const { activities, updateActivity, removeActivity: deleteActivity } = useActivities();
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -355,7 +361,7 @@ function SmallButton({
   tone?: 'primary' | 'danger';
   filled?: boolean;
 }) {
-  const toneColor = tone === 'danger' ? dangerColor : colors.primary;
+  const toneColor = tone === 'danger' ? colors.danger : colors.primary;
   return (
     <Pressable
       accessibilityRole="button"
@@ -373,9 +379,8 @@ function SmallButton({
   );
 }
 
-const dangerColor = '#C2453A';
 
-const styles = StyleSheet.create({
+const styles = themedStyles(() => ({
   formTitle: {
     color: colors.ink,
     fontSize: 19,
@@ -417,7 +422,7 @@ const styles = StyleSheet.create({
   checkboxMark: {
     color: colors.surface,
     fontSize: 16,
-    fontWeight: '800',
+    fontWeight: '700',
   },
   linksBox: {
     gap: 8,
@@ -590,7 +595,7 @@ const styles = StyleSheet.create({
     color: colors.primary,
   },
   error: {
-    color: '#A64B3F',
+    color: colors.danger,
     fontSize: 14,
   },
   // The whole history in one box, apart from the activities still to do.
@@ -602,7 +607,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.border,
     // A shade darker than the screen, so the box stands out and the white months inside too.
-    backgroundColor: '#EAF2F7',
+    backgroundColor: colors.subtle,
   },
   // Its own header (not "Próximas"'s, which pulls the list up): centered, with room around it.
   historyHeader: {
@@ -670,7 +675,7 @@ const styles = StyleSheet.create({
   doneBadgeText: {
     color: colors.surface,
     fontSize: 11,
-    fontWeight: '800',
+    fontWeight: '700',
     lineHeight: 13,
   },
   subjectLine: {
@@ -692,7 +697,7 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '700',
     color: colors.ink,
-    backgroundColor: '#EEF3F6',
+    backgroundColor: colors.subtle,
   },
   metaChipDone: {
     color: colors.primary,
@@ -723,12 +728,12 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   highTag: {
-    color: '#9A493E',
-    backgroundColor: '#F8E8E4',
+    color: colors.danger,
+    backgroundColor: colors.dangerSoft,
   },
   mediumTag: {
-    color: '#856529',
-    backgroundColor: '#F7F0D9',
+    color: colors.warning,
+    backgroundColor: colors.warningSoft,
   },
   lowTag: {
     color: colors.primary,
@@ -806,10 +811,10 @@ const styles = StyleSheet.create({
   iconText: {
     color: colors.primary,
     fontSize: 16,
-    fontWeight: '800',
+    fontWeight: '700',
   },
   iconTextDanger: {
-    color: dangerColor,
+    color: colors.danger,
   },
   actionsRow: {
     flexDirection: 'row',
@@ -835,7 +840,7 @@ const styles = StyleSheet.create({
     gap: 10,
     padding: 12,
     borderRadius: 12,
-    backgroundColor: '#FBEAE8',
+    backgroundColor: colors.dangerSoft,
   },
   confirmText: {
     color: colors.ink,
@@ -853,4 +858,4 @@ const styles = StyleSheet.create({
     fontSize: 12,
     lineHeight: 18,
   },
-});
+}));

@@ -1,16 +1,18 @@
+'use no memo';
+// Theme colors (☀️ / 🌙) are read while rendering: React Compiler memoization would keep the old ones.
+
 import { Link } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
 import { useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, Text, View } from 'react-native';
 
-import { ActionButton, Card, colors } from '@/components/mvp-ui';
+import { ActionButton, Card, colors, themedStyles } from '@/components/mvp-ui';
 import { useAuth } from '@/lib/auth';
 import { backupErrorMessage, useBackup } from '@/lib/backup';
 import { HISTORY_RETENTION_DAYS } from '@/lib/behavior';
 import { usePrivacy } from '@/lib/privacy';
 import { shareDataExport, useUserData } from '@/lib/user-data';
 
-const DANGER = '#C2453A';
 
 function formatDate(iso: string) {
   return new Date(iso).toLocaleDateString('pt-BR', { day: 'numeric', month: 'short', year: 'numeric' });
@@ -124,7 +126,7 @@ export function PrivacyCard() {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyles(() => ({
   title: {
     color: colors.ink,
     fontSize: 17,
@@ -150,7 +152,7 @@ const styles = StyleSheet.create({
     gap: 10,
     padding: 12,
     borderRadius: 12,
-    backgroundColor: '#FBEAE8',
+    backgroundColor: colors.dangerSoft,
   },
   confirmText: {
     color: colors.ink,
@@ -172,7 +174,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     borderRadius: 14,
-    backgroundColor: DANGER,
+    backgroundColor: colors.danger,
   },
   dangerButtonText: {
     color: colors.surface,
@@ -187,13 +189,13 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
   },
   dangerLink: {
-    color: DANGER,
+    color: colors.danger,
     fontSize: 15,
     fontWeight: '700',
     textAlign: 'center',
   },
   error: {
-    color: DANGER,
+    color: colors.danger,
     fontSize: 14,
   },
-});
+}));

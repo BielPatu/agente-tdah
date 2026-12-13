@@ -1,9 +1,12 @@
+'use no memo';
+// Theme colors (☀️ / 🌙) are read while rendering: React Compiler memoization would keep the old ones.
+
 import { useFocusEffect } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
 import { useCallback, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, Text, View } from 'react-native';
 
-import { Card, colors } from '@/components/mvp-ui';
+import { Card, colors, themedStyles } from '@/components/mvp-ui';
 import { useActivities } from '@/lib/activities';
 import {
   isClosedDatabaseError,
@@ -17,8 +20,6 @@ import { hasPart, useRoutine } from '@/lib/routine';
 import { useSchedule } from '@/lib/schedule';
 
 const PERIODS = [7, 30] as const;
-const GOOD = '#2E8540';
-const WARNING = '#B7791F';
 
 type History = { items: DayItemRecord[]; events: BehaviorEvent[] };
 
@@ -118,7 +119,7 @@ export function MyBoard() {
         <>
           {/* Hero: the one number this board leads with, said kindly. */}
           <View
-            style={[styles.hero, { backgroundColor: mood.soft }]}
+            style={[styles.hero, { borderLeftColor: mood.line }]}
             accessible
             accessibilityLabel={`Rotina cumprida: ${pct(board.adherence)}. ${mood.text}`}>
             <View style={styles.heroTop}>
@@ -202,37 +203,6 @@ export function MyBoard() {
             </Group>
           ) : null}
 
-          <Group
-            icon={showMeals ? '🍽️' : '🏫'}
-            title={showSleep || showMeals ? 'Cuidando de você' : 'Aulas e compromissos'}
-            summary={careSummary(board, showSleep, showMeals)}>
-            <Meter label="🏫 Aulas e compromissos" ratio={board.classes} skipped={board.classes.skipped} />
-            {showMeals
-              ? board.meals.map((meal) => (
-                  <Meter
-                    key={meal.kind}
-                    label={`${MEAL_EMOJI[meal.kind]} ${meal.label}`}
-                    ratio={meal.ratio}
-                    skipped={meal.skipped}
-                    skippedWord="pulado"
-                  />
-                ))
-              : null}
-            {showSleep ? (
-              <>
-                <Meter
-                  label="😴 Noites de sono"
-                  ratio={board.rest.sleep}
-                  skipped={board.rest.sleep.skipped}
-                  skippedWord="não dormida"
-                />
-                <View style={styles.tiles}>
-                  <Tile emoji="🛏️" label="Sono planejado por noite" value={formatHours(board.rest.sleepMinutesPerNight)} />
-                  <Tile emoji="💤" label="Cochilos feitos" value={`${board.rest.napsDone}/${board.rest.napsPlanned}`} />
-                </View>
-              </>
-            ) : null}
-          </Group>
         </>
       )}
 
@@ -255,7 +225,7 @@ export function MyBoard() {
                 label: `${item.emoji || '📌'} ${item.name}`,
                 minutes: item.minutes,
                 shown: true,
-                color: CUSTOM_COLORS[index % CUSTOM_COLORS.length],
+                color: customColors()[index % customColors().length],
               })),
               { key: 'focus', label: '🎯 Foco', minutes: board.week.focus, shown: showFocus },
               { key: 'classes', label: '🏫 Aulas e compromissos', minutes: board.week.classes, shown: true },
@@ -269,38 +239,47 @@ export function MyBoard() {
   );
 }
 
-const MEAL_EMOJI = { breakfast: '☀️', lunch: '🥗', dinner: '🍲' } as const;
-
 /** A kind sentence for the routine share: never a scolding. */
+/**
+ * The routine share in the brand palette, never in alarm colors: menta (#8CE999) from 80%,
+ * azul (#1F96D8) from 50%, céu (#72E6F6) below, prata (#C1CCD2) with nothing to count.
+ */
 function moodOf(adherence: Ratio) {
   const value = adherence.pct;
   if (value === null) {
-    return { emoji: '🌱', text: 'Ainda sem itens para contar neste período.', color: colors.primary, soft: colors.primarySoft };
+    return {
+      emoji: '🌱',
+      text: 'Ainda sem itens para contar neste período.',
+      color: colors.muted,
+      soft: colors.tintSilver,
+      line: colors.silver,
+    };
   }
   if (value >= 0.8) {
-    return { emoji: '🎉', text: 'Mandou muito bem! Sua rotina está firme.', color: GOOD, soft: colors.yellow };
+    return {
+      emoji: '🎉',
+      text: 'Mandou muito bem! Sua rotina está firme.',
+      color: colors.success,
+      soft: colors.tintMint,
+      line: colors.mint,
+    };
   }
   if (value >= 0.5) {
-    return { emoji: '💪', text: 'Bom ritmo! Um passo de cada vez.', color: colors.primary, soft: colors.primarySoft };
+    return {
+      emoji: '💪',
+      text: 'Bom ritmo! Um passo de cada vez.',
+      color: colors.primary,
+      soft: colors.tintBlue,
+      line: colors.infoBorder,
+    };
   }
   return {
     emoji: '🌱',
     text: 'Dias difíceis acontecem. Cada item marcado já conta.',
-    color: WARNING,
-    soft: '#FDF3E3',
+    color: colors.skyText,
+    soft: colors.tintSky,
+    line: colors.sky,
   };
-}
-
-function careSummary(board: ReturnType<typeof computeBoard>, showSleep: boolean, showMeals: boolean) {
-  const parts = [`aulas ${pct(board.classes)}`];
-  if (showMeals) {
-    const done = board.meals.reduce((t, m) => t + m.ratio.done, 0);
-    const total = board.meals.reduce((t, m) => t + m.ratio.total, 0);
-    parts.push(`refeições ${total ? `${Math.round((done / total) * 100)}%` : '—'}`);
-  }
-  if (showSleep) parts.push(`sono ${pct(board.rest.sleep)}`);
-  const text = parts.join(' · ');
-  return text[0].toUpperCase() + text.slice(1);
 }
 
 function Chip({ text }: { text: string }) {
@@ -359,16 +338,21 @@ function Tile({ emoji, label, value, soft }: { emoji: string; label: string; val
 
 /** Single-hue meter: fill = share, track = lighter step of the same blue. */
 /** Each part's color on the week bar (and the dot on its button). */
-const WEEK_COLORS: Record<string, string> = {
-  free: '#2E9E48',
-  focus: '#0AA9B0',
+function weekColors(): Record<string, string> {
+  return {
+  free: colors.mint,
+  focus: colors.cyan,
   classes: colors.primary,
-  meals: '#D9A600',
-  sleep: '#7B6CD9',
-};
+  meals: colors.sand,
+  sleep: colors.silver,
+  };
+}
 
-/** Colors for the items added to the routine, one each, in turn. */
-const CUSTOM_COLORS = ['#E08A2E', '#D9547A', '#8A6A3F', '#4F8A3A', '#B65CC2', '#3F7FBF'];
+/**
+ * Colors for the items added to the routine, one each, in turn: the brand's light blue, then
+ * soft complements (coral, lilac, sage, steel blue, aqua), so the bar stays calm.
+ */
+const customColors = () => [colors.sky, colors.coral, '#C9BEE6', '#A8D5B0', '#9DB8D9', '#9FDCDD'];
 
 /**
  * The whole week (100%) in one bar; below it, the parts to choose from, one or several. The
@@ -382,7 +366,7 @@ function WeekBar({
   total: number;
   parts: readonly { key: string; label: string; minutes: number; color?: string }[];
 }) {
-  const colorOf = (p: { key: string; color?: string }) => p.color ?? WEEK_COLORS[p.key] ?? colors.primary;
+  const colorOf = (p: { key: string; color?: string }) => p.color ?? weekColors()[p.key] ?? colors.primary;
   const [selected, setSelected] = useState<string[]>(['free']);
   const chosen = parts.filter((p) => selected.includes(p.key));
   const toggle = (key: string) =>
@@ -487,8 +471,8 @@ function Meter({
 
 function InsightRow({ insight }: { insight: Insight }) {
   const meta = {
-    good: { icon: '🎉', label: 'Mandou bem', color: GOOD, soft: colors.yellow },
-    warning: { icon: '💡', label: 'Fica a dica', color: WARNING, soft: '#FDF3E3' },
+    good: { icon: '🎉', label: 'Mandou bem', color: colors.success, soft: colors.yellow },
+    warning: { icon: '💡', label: 'Fica a dica', color: colors.warning, soft: colors.warningSoft },
     info: { icon: '🔎', label: 'Curiosidade', color: colors.primary, soft: colors.primarySoft },
   }[insight.tone];
   return (
@@ -505,7 +489,7 @@ function InsightRow({ insight }: { insight: Insight }) {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyles(() => ({
   headerRow: {
     flexDirection: 'row',
     alignItems: 'flex-start',
@@ -578,10 +562,15 @@ const styles = StyleSheet.create({
     fontSize: 14,
     lineHeight: 22,
   },
+  /** Neutral card; the band's palette color only on a thin line at the left and on the number. */
   hero: {
     gap: 4,
-    padding: 18,
-    borderRadius: 18,
+    padding: 16,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderLeftWidth: 3,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
   },
   heroTop: {
     flexDirection: 'row',
@@ -589,17 +578,17 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
   },
   heroValue: {
-    fontSize: 52,
-    fontWeight: '800',
-    lineHeight: 58,
+    fontSize: 40,
+    fontWeight: '600',
+    lineHeight: 46,
   },
   heroEmoji: {
-    fontSize: 40,
+    fontSize: 26,
   },
   heroLabel: {
     color: colors.ink,
-    fontSize: 16,
-    fontWeight: '700',
+    fontSize: 15,
+    fontWeight: '600',
   },
   heroText: {
     color: colors.ink,
@@ -613,10 +602,10 @@ const styles = StyleSheet.create({
     marginTop: 8,
   },
   chip: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 16,
-    backgroundColor: colors.surface,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 14,
+    backgroundColor: colors.subtle,
   },
   chipText: {
     color: colors.ink,
@@ -643,7 +632,7 @@ const styles = StyleSheet.create({
   },
   insightLabel: {
     fontSize: 12,
-    fontWeight: '800',
+    fontWeight: '700',
     textTransform: 'uppercase',
     letterSpacing: 0.4,
   },
@@ -832,4 +821,4 @@ const styles = StyleSheet.create({
     color: colors.muted,
     fontSize: 11,
   },
-});
+}));

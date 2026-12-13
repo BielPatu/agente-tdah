@@ -1,12 +1,16 @@
+'use no memo';
+// Theme colors (☀️ / 🌙) are read while rendering: React Compiler memoization would keep the old ones.
+
 import { Image } from 'expo-image';
 import { StatusBar } from 'expo-status-bar';
 import { useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, ScrollView, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { ActionButton, colors } from '@/components/mvp-ui';
+import { ActionButton, lightColors, themedStyles } from '@/components/mvp-ui';
 import { useAuth } from '@/lib/auth';
 import { GoogleError } from '@/lib/google';
+import { useThemeMode } from '@/lib/theme';
 
 const HIGHLIGHTS = [
   { icon: '📸', label: 'Sua grade pelo print' },
@@ -15,6 +19,8 @@ const HIGHLIGHTS = [
 ];
 
 export default function LoginScreen() {
+  // ☀️ / 🌙: drawn again with the other lightColors.
+  useThemeMode();
   const { signInWithGoogle, signInDemo, canUseGoogle, isSigningIn } = useAuth();
   const [error, setError] = useState('');
 
@@ -90,7 +96,7 @@ export default function LoginScreen() {
                 isSigningIn ? styles.disabled : null,
               ]}>
               {isSigningIn ? (
-                <ActivityIndicator color={colors.primary} />
+                <ActivityIndicator color={lightColors.primary} />
               ) : (
                 <View style={styles.googleIcon}>
                   <Text style={styles.googleIconText}>G</Text>
@@ -125,10 +131,10 @@ export default function LoginScreen() {
 
 const LOGO_SIZE = 128;
 
-const styles = StyleSheet.create({
+const styles = themedStyles(() => ({
   root: {
     flex: 1,
-    backgroundColor: colors.navy,
+    backgroundColor: lightColors.navy,
   },
   safeArea: {
     flex: 1,
@@ -155,7 +161,7 @@ const styles = StyleSheet.create({
     height: 260,
     top: -90,
     right: -80,
-    backgroundColor: colors.cyan,
+    backgroundColor: lightColors.cyan,
     opacity: 0.12,
   },
   blobMint: {
@@ -163,7 +169,7 @@ const styles = StyleSheet.create({
     height: 180,
     bottom: 10,
     left: -70,
-    backgroundColor: colors.mint,
+    backgroundColor: lightColors.mint,
     opacity: 0.12,
   },
   blobBlue: {
@@ -171,7 +177,7 @@ const styles = StyleSheet.create({
     height: 120,
     top: 60,
     left: 30,
-    backgroundColor: colors.primary,
+    backgroundColor: lightColors.primary,
     opacity: 0.18,
   },
   logoHalo: {
@@ -190,18 +196,18 @@ const styles = StyleSheet.create({
   },
   wordmark: {
     marginTop: 22,
-    color: colors.surface,
+    color: lightColors.surface,
     fontSize: 48,
     lineHeight: 54,
     fontWeight: '800',
     letterSpacing: -1.5,
   },
   wordmarkDot: {
-    color: colors.mint,
+    color: lightColors.mint,
   },
   tagline: {
     marginTop: 6,
-    color: colors.sky,
+    color: lightColors.sky,
     fontSize: 16,
     lineHeight: 22,
     fontWeight: '500',
@@ -214,19 +220,19 @@ const styles = StyleSheet.create({
     paddingBottom: 36,
     borderTopLeftRadius: 32,
     borderTopRightRadius: 32,
-    backgroundColor: colors.background,
+    backgroundColor: lightColors.background,
   },
   sheetHeader: {
     gap: 6,
   },
   sheetTitle: {
-    color: colors.ink,
+    color: lightColors.ink,
     fontSize: 24,
     fontWeight: '800',
     letterSpacing: -0.4,
   },
   bodyText: {
-    color: colors.muted,
+    color: lightColors.muted,
     fontSize: 15,
     lineHeight: 22,
   },
@@ -247,10 +253,10 @@ const styles = StyleSheet.create({
     textAlignVertical: 'center',
     lineHeight: 36,
     fontSize: 18,
-    backgroundColor: colors.primarySoft,
+    backgroundColor: lightColors.primarySoft,
   },
   highlightLabel: {
-    color: colors.ink,
+    color: lightColors.ink,
     fontSize: 15,
     fontWeight: '600',
   },
@@ -264,8 +270,8 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     borderWidth: 1,
     borderColor: '#C7D2D9',
-    backgroundColor: colors.surface,
-    shadowColor: colors.navy,
+    backgroundColor: lightColors.surface,
+    shadowColor: lightColors.navy,
     shadowOpacity: 0.08,
     shadowRadius: 10,
     shadowOffset: { width: 0, height: 4 },
@@ -283,7 +289,7 @@ const styles = StyleSheet.create({
     borderRadius: 13,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#EEF3F6',
+    backgroundColor: lightColors.subtle,
   },
   googleIconText: {
     color: '#4285F4',
@@ -291,7 +297,7 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
   googleButtonText: {
-    color: colors.ink,
+    color: lightColors.ink,
     fontSize: 16,
     fontWeight: '700',
   },
@@ -302,9 +308,9 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
   footnote: {
-    color: colors.muted,
+    color: lightColors.muted,
     fontSize: 12,
     lineHeight: 18,
     textAlign: 'center',
   },
-});
+}));

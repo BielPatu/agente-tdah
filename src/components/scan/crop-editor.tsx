@@ -1,3 +1,6 @@
+'use no memo';
+// Theme colors (☀️ / 🌙) are read while rendering: React Compiler memoization would keep the old ones.
+
 import { Image } from 'expo-image';
 import { useEffect, useState } from 'react';
 import {
@@ -9,7 +12,7 @@ import {
   type LayoutChangeEvent,
 } from 'react-native';
 
-import { ActionButton, colors } from '@/components/mvp-ui';
+import { ActionButton, lightColors, themedStyles } from '@/components/mvp-ui';
 import type { CropRect, SourceImage } from '@/lib/scanner/device';
 
 type Handle = 'tl' | 'tr' | 'bl' | 'br' | 'move';
@@ -226,12 +229,12 @@ export function CropEditor({
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyles(() => ({
   container: {
     gap: 12,
   },
   hint: {
-    color: colors.muted,
+    color: lightColors.muted,
     fontSize: 14,
     lineHeight: 21,
   },
@@ -240,7 +243,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     minHeight: 200,
     borderRadius: 12,
-    backgroundColor: colors.navy,
+    backgroundColor: lightColors.navy,
     overflow: 'hidden',
   },
   shade: {
@@ -250,7 +253,7 @@ const styles = StyleSheet.create({
   frame: {
     position: 'absolute',
     borderWidth: 2,
-    borderColor: colors.cyan,
+    borderColor: lightColors.cyan,
   },
   handle: {
     position: 'absolute',
@@ -264,8 +267,8 @@ const styles = StyleSheet.create({
     height: 20,
     borderRadius: 10,
     borderWidth: 3,
-    borderColor: colors.surface,
-    backgroundColor: colors.cyan,
+    borderColor: lightColors.surface,
+    backgroundColor: lightColors.cyan,
   },
   row: {
     flexDirection: 'row',
@@ -274,4 +277,4 @@ const styles = StyleSheet.create({
   flex: {
     flex: 1,
   },
-});
+}));

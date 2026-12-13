@@ -1,3 +1,6 @@
+'use no memo';
+// Theme colors (☀️ / 🌙) are read while rendering: React Compiler memoization would keep the old ones.
+
 import { useRef, useState } from 'react';
 import {
   KeyboardAvoidingView,
@@ -15,7 +18,7 @@ import { EmojiField } from '@/components/emoji-field';
 import { useKeepFocusedInputVisible } from '@/components/keyboard';
 import { emojiOr } from '@/lib/emoji';
 import { LinkButtons, LinkedText } from '@/components/linked-text';
-import { ActionButton, colors, TextField } from '@/components/mvp-ui';
+import { ActionButton, colors, TextField, themedStyles } from '@/components/mvp-ui';
 import {
   describeRepeat,
   isAllDay,
@@ -30,8 +33,6 @@ import {
 import { formatDueInput, parseDueInput } from '@/lib/dates';
 import { normalizeTime, oneHourAfter, rangeProblem } from '@/lib/time';
 
-const DANGER = '#C2453A';
-const EVENT_ACCENT = '#E0A23B';
 const REPEAT_KINDS = Object.keys(REPEAT_LABELS) as RepeatKind[];
 const UNITS = Object.keys(UNIT_LABELS) as RepeatUnit[];
 
@@ -332,7 +333,7 @@ function Chip({
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyles(() => ({
   backdrop: {
     flex: 1,
     justifyContent: 'center',
@@ -376,7 +377,7 @@ const styles = StyleSheet.create({
     lineHeight: 20,
   },
   errorText: {
-    color: DANGER,
+    color: colors.danger,
     fontSize: 14,
   },
   chips: {
@@ -441,7 +442,7 @@ const styles = StyleSheet.create({
     gap: 10,
     padding: 12,
     borderRadius: 12,
-    backgroundColor: '#FBEAE8',
+    backgroundColor: colors.dangerSoft,
   },
   confirmText: {
     color: colors.ink,
@@ -450,8 +451,8 @@ const styles = StyleSheet.create({
   },
   deleteChip: {
     flex: 1,
-    backgroundColor: DANGER,
-    borderColor: DANGER,
+    backgroundColor: colors.danger,
+    borderColor: colors.danger,
   },
   deleteChipText: {
     color: colors.surface,
@@ -463,7 +464,7 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
   },
   deleteLinkText: {
-    color: DANGER,
+    color: colors.danger,
     fontSize: 15,
     fontWeight: '700',
   },
@@ -485,7 +486,7 @@ const styles = StyleSheet.create({
     width: 5,
     borderTopRightRadius: 4,
     borderBottomRightRadius: 4,
-    backgroundColor: EVENT_ACCENT,
+    backgroundColor: colors.navySoft,
   },
   time: {
     width: 48,
@@ -494,7 +495,7 @@ const styles = StyleSheet.create({
   start: {
     color: colors.ink,
     fontSize: 15,
-    fontWeight: '800',
+    fontWeight: '700',
   },
   end: {
     color: colors.muted,
@@ -535,12 +536,12 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   tagEvent: {
-    color: '#94661C',
-    backgroundColor: '#FBF0DC',
+    color: colors.warning,
+    backgroundColor: colors.warningSoft,
   },
   tagNeutral: {
     color: colors.muted,
-    backgroundColor: '#EEF3F6',
+    backgroundColor: colors.subtle,
   },
   editHint: {
     color: colors.primary,
@@ -548,4 +549,4 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     alignSelf: 'center',
   },
-});
+}));

@@ -1,7 +1,10 @@
-import { useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+'use no memo';
+// Theme colors (☀️ / 🌙) are read while rendering: React Compiler memoization would keep the old ones.
 
-import { Card, colors } from '@/components/mvp-ui';
+import { useState } from 'react';
+import { Pressable, Text, View } from 'react-native';
+
+import { Card, colors, themedStyles } from '@/components/mvp-ui';
 import { SubjectLinkButtons } from '@/components/subject-link-buttons';
 import { LinkedText } from '@/components/linked-text';
 import { emojiOr } from '@/lib/emoji';
@@ -303,7 +306,7 @@ function Block({ title, children }: { title: string; children: React.ReactNode }
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyles(() => ({
   section: {
     gap: 10,
   },
@@ -434,9 +437,9 @@ const styles = StyleSheet.create({
   pencilText: {
     color: colors.primary,
     fontSize: 16,
-    fontWeight: '800',
+    fontWeight: '700',
   },
   pencilTextOn: {
     fontSize: 14,
   },
-});
+}));

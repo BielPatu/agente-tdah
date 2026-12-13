@@ -1,8 +1,12 @@
+'use no memo';
+// Theme colors (☀️ / 🌙) are read while rendering: React Compiler memoization would keep the old ones.
+
 import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from 'expo-router';
 import { SQLiteProvider } from 'expo-sqlite';
-import { useColorScheme } from 'react-native';
+import { StatusBar } from 'expo-status-bar';
 
 import { BehaviorTracker } from '@/components/behavior-tracker';
+import { colors } from '@/components/mvp-ui';
 import { NotificationManager } from '@/components/notification-manager';
 // Defines the background task that brings back dismissed deadline notifications. It must be
 // defined as soon as the bundle loads, also when Android starts the app only to run the task.
@@ -14,6 +18,7 @@ import { BackupProvider } from '@/lib/backup';
 import { CalendarSyncProvider } from '@/lib/calendar-sync';
 import { DayProgressProvider, useDayProgress } from '@/lib/day-progress';
 import { DATABASE_NAME, initDatabase } from '@/lib/db-encryption';
+import { HolidaysProvider } from '@/lib/holidays';
 import { OnboardingProvider, useOnboarding } from '@/lib/onboarding';
 import { PrivacyProvider, usePrivacy } from '@/lib/privacy';
 import { ProfileProvider } from '@/lib/profile';
@@ -21,6 +26,7 @@ import { RoutineProvider, useRoutine } from '@/lib/routine';
 import { ScheduleProvider, useSchedule } from '@/lib/schedule';
 import { ClassroomProvider } from '@/lib/classroom';
 import { SubjectLinksProvider } from '@/lib/subject-links';
+import { useThemeMode } from '@/lib/theme';
 import { UserDataScope } from '@/lib/user-data';
 
 function RootNavigator() {
@@ -86,9 +92,16 @@ function RootNavigator() {
 }
 
 export default function RootLayout() {
-  const colorScheme = useColorScheme();
+  // ☀️ / 🌙 chosen in the app (not the phone's setting), kept until switched again.
+  const mode = useThemeMode();
+  const base = mode === 'dark' ? DarkTheme : DefaultTheme;
+  const navigationTheme = {
+    ...base,
+    colors: { ...base.colors, background: colors.background, card: colors.surface, text: colors.ink, border: colors.border, primary: colors.primary },
+  };
   return (
-    <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
+    <ThemeProvider value={navigationTheme}>
+      <StatusBar style={mode === 'dark' ? 'light' : 'dark'} />
       <AuthProvider>
         <SQLiteProvider databaseName={DATABASE_NAME} onInit={initDatabase}>
           <UserDataScope>
@@ -104,7 +117,9 @@ export default function RootLayout() {
                           <SubjectLinksProvider>
                             <ClassroomProvider>
                               <AgendaEventsProvider>
-                                <RootNavigator />
+                                <HolidaysProvider>
+                                  <RootNavigator />
+                                </HolidaysProvider>
                               </AgendaEventsProvider>
                             </ClassroomProvider>
                           </SubjectLinksProvider>

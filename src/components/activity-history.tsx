@@ -1,8 +1,11 @@
+'use no memo';
+// Theme colors (☀️ / 🌙) are read while rendering: React Compiler memoization would keep the old ones.
+
 import { useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 
 import { LinkButtons, LinkedText } from '@/components/linked-text';
-import { colors } from '@/components/mvp-ui';
+import { colors, themedStyles } from '@/components/mvp-ui';
 import type { Activity } from '@/lib/activities';
 import { formatDeadline, fromISODate, toISODate } from '@/lib/dates';
 import { emojiOr } from '@/lib/emoji';
@@ -86,7 +89,7 @@ export function ActivityHistory({
       <TextInput
         accessibilityLabel="Buscar no histórico"
         placeholder="🔎 Buscar por nome, matéria ou descrição"
-        placeholderTextColor="#8A9AA4"
+        placeholderTextColor={colors.placeholder}
         value={query}
         onChangeText={(text) => {
           setQuery(text);
@@ -260,7 +263,7 @@ function HistoryRow({
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyles(() => ({
   box: {
     gap: 10,
   },
@@ -326,7 +329,7 @@ const styles = StyleSheet.create({
   monthTitle: {
     color: colors.ink,
     fontSize: 15,
-    fontWeight: '800',
+    fontWeight: '700',
   },
   monthMeta: {
     color: colors.muted,
@@ -369,20 +372,20 @@ const styles = StyleSheet.create({
     borderRadius: 10,
   },
   badgeOk: {
-    backgroundColor: '#E5F5EA',
+    backgroundColor: colors.successSoft,
   },
   badgeLate: {
-    backgroundColor: '#FDEDEE',
+    backgroundColor: colors.dangerSoft,
   },
   badgeText: {
     fontSize: 12,
     fontWeight: '700',
   },
   badgeTextOk: {
-    color: '#2E7D4F',
+    color: colors.success,
   },
   badgeTextLate: {
-    color: '#C2453A',
+    color: colors.danger,
   },
   details: {
     gap: 8,
@@ -414,11 +417,11 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   actionDanger: {
-    borderColor: '#C2453A',
-    backgroundColor: '#FDEDEE',
+    borderColor: colors.danger,
+    backgroundColor: colors.dangerSoft,
   },
   actionDangerText: {
-    color: '#C2453A',
+    color: colors.danger,
   },
   more: {
     alignSelf: 'center',
@@ -436,4 +439,4 @@ const styles = StyleSheet.create({
   pressed: {
     opacity: 0.7,
   },
-});
+}));

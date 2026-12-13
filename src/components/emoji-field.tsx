@@ -1,7 +1,10 @@
+'use no memo';
+// Theme colors (☀️ / 🌙) are read while rendering: React Compiler memoization would keep the old ones.
+
 import { useState } from 'react';
 import { KeyboardAvoidingView, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
-import { ActionButton, colors, TextField } from '@/components/mvp-ui';
+import { ActionButton, colors, TextField, themedStyles } from '@/components/mvp-ui';
 import { cleanEmoji, DEFAULT_EMOJI, EMOJI_GROUPS, type EmojiKind } from '@/lib/emoji';
 
 /**
@@ -178,7 +181,7 @@ function EmojiPickerModal({
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyles(() => ({
   icon: {
     width: 40,
     height: 40,
@@ -214,7 +217,7 @@ const styles = StyleSheet.create({
   pencilText: {
     color: colors.primary,
     fontSize: 11,
-    fontWeight: '800',
+    fontWeight: '700',
     lineHeight: 13,
   },
   emoji: {
@@ -315,7 +318,7 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   error: {
-    color: '#C2453A',
+    color: colors.danger,
     fontSize: 14,
   },
-});
+}));
