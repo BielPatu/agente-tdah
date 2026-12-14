@@ -5,8 +5,8 @@ import { useSQLiteContext } from 'expo-sqlite';
 import { useEffect, useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
 
-import { CalendarDialog } from '@/components/date-time-field';
-import { colors, themedStyles } from '@/components/mvp-ui';
+import { CalendarDialog, TimeField } from '@/components/date-time-field';
+import { ActionButton, colors, TextField, themedStyles } from '@/components/mvp-ui';
 import { useActivities, type Activity } from '@/lib/activities';
 import { useBusyEvents } from '@/lib/agenda-events';
 import {
@@ -19,10 +19,10 @@ import {
 } from '@/lib/behavior';
 import { addDays, formatDeadline, fromISODate, toISODate } from '@/lib/dates';
 import { emojiOr } from '@/lib/emoji';
-import { useRoutine } from '@/lib/routine';
-import { todayWeekday } from '@/lib/schedule-model';
+import { newId, updateDayPlan, useRoutine, type DayPlan } from '@/lib/routine';
+import { todayWeekday, type ClassEvent } from '@/lib/schedule-model';
 import { compareTimes } from '@/lib/time';
-import { buildTodayItems, formatMinutes } from '@/lib/today';
+import { buildTodayItems, formatMinutes, type TodayItem } from '@/lib/today';
 
 /**
  * The first day there is anything to show: the first one the app recorded, or the first
@@ -75,10 +75,11 @@ export function DayNavigator({
       <NavButton glyph="‹" hint="Dia anterior" disabled={!canGoBack} onPress={() => step(-1)} strong />
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel="Outros dias: escolher no calendário"
+        accessibilityLabel="Calendário: escolher outro dia"
         onPress={openCalendar}
-        style={({ pressed }) => [styles.navCenter, pressed ? styles.pressed : null]}>
-        <Text style={styles.navLabel}>outros dias</Text>
+        style={({ pressed }) => [styles.navCenter, pressed ? styles.navPressed : null]}>
+        <CalendarIcon />
+        <Text style={styles.navLabel}>Calendário</Text>
       </Pressable>
       <NavButton glyph="›" hint="Próximo dia" onPress={() => step(1)} strong />
       <NavButton glyph="»" hint="Escolher o dia no calendário" onPress={openCalendar} />
@@ -91,6 +92,20 @@ export function DayNavigator({
           onClose={() => setCalendarOpen(false)}
         />
       ) : null}
+    </View>
+  );
+}
+
+/** A small calendar drawn in the brand blue (emojis keep their own colors). */
+function CalendarIcon() {
+  return (
+    <View style={styles.calIcon} accessible={false}>
+      <View style={styles.calIconTop} />
+      <View style={styles.calIconGrid}>
+        {[0, 1, 2, 3].map((i) => (
+          <View key={i} style={styles.calIconDot} />
+        ))}
+      </View>
     </View>
   );
 }
@@ -139,8 +154,8 @@ type Row = { key: string; start: number; end: number; title: string; record?: Da
 /**
  * Hoje for a day other than today. Past days: what the day had and how it was marked; tapping
  * an item shows "Feito" / "Não feito", to fix what wasn't marked in time. Future days: what is
- * planned (classes, events, routine). Both list the activities due that day, which can be
- * checked off the same way.
+ * planned (classes, events, routine), which can be changed for that day only: add, take off,
+ * move. Both list the activities due that day, which can be checked off the same way.
  */
 export function OtherDay({ day, today, onBackToToday }: { day: string; today: string; onBackToToday: () => void }) {
   const db = useSQLiteContext();
@@ -212,12 +227,7 @@ export function OtherDay({ day, today, onBackToToday }: { day: string; today: st
         title: item.title,
         record: item,
       }))
-    : planned.map((item) => ({
-        key: item.id,
-        start: item.start,
-        end: item.end,
-        title: `${item.emoji ? `${item.emoji} ` : ''}${item.title}`,
-      }));
+    : [];
   const due = activities
     .filter((activity) => activity.dueDate === day)
     .sort((a, b) => compareTimes(a.dueTime, b.dueTime));
@@ -237,8 +247,8 @@ export function OtherDay({ day, today, onBackToToday }: { day: string; today: st
               : records
                 ? 'Nada registrado neste dia.'
                 : 'Carregando…'
-            : rows.length
-              ? 'O que está planejado'
+            : planned.length
+              ? 'Toque num item para mudar só neste dia.'
               : 'Nada planejado ainda.'}
         </Text>
       </View>
@@ -259,9 +269,11 @@ export function OtherDay({ day, today, onBackToToday }: { day: string; today: st
         </View>
       ) : null}
 
+      {!isPast ? <PlanBlock key={day} day={day} items={planned} events={events} /> : null}
+
       {rows.length > 0 ? (
         <View style={styles.block}>
-          <Text style={styles.blockTitle}>{isPast ? 'Como foi o dia' : 'Agenda'}</Text>
+          <Text style={styles.blockTitle}>Como foi o dia</Text>
           {rows.map((row) => {
             const record = row.record;
             const time = `${formatMinutes(row.start)}${row.end > row.start ? `–${formatMinutes(row.end)}` : ''}`;
@@ -327,6 +339,215 @@ export function OtherDay({ day, today, onBackToToday }: { day: string; today: st
         <Text style={styles.backText}>Voltar para hoje</Text>
       </Pressable>
     </View>
+  );
+}
+
+type PlanForm = { key: string | null; name: string; start: string; end: string };
+
+/**
+ * A future day's plan: tapping an item shows "Mudar horário" / "Tirar deste dia"; "＋ Adicionar
+ * neste dia" puts something on that date only. The weekly routine stays as it is.
+ */
+function PlanBlock({ day, items, events }: { day: string; items: TodayItem[]; events: ClassEvent[] }) {
+  const { routine, updateRoutine } = useRoutine();
+  const [openKey, setOpenKey] = useState<string | null>(null);
+  // key null = a new item; otherwise the item whose time is being changed.
+  const [form, setForm] = useState<PlanForm | null>(null);
+  const [error, setError] = useState('');
+  const plan = routine.dayPlans?.[day] ?? {};
+  const change = (update: (current: DayPlan) => DayPlan) => updateRoutine((r) => updateDayPlan(r, day, update));
+
+  // What was taken off, with its normal title, so it can come back.
+  const removedIds = plan.removed ?? [];
+  const removedItems = removedIds.length
+    ? buildTodayItems(
+        events,
+        { ...routine, dayPlans: { ...routine.dayPlans, [day]: { ...plan, removed: [] } } },
+        todayWeekday(fromISODate(day)),
+        day,
+      ).filter((item) => removedIds.includes(item.id))
+    : [];
+
+  function remove(id: string) {
+    setOpenKey(null);
+    change((current) => {
+      if (id.startsWith('plan-')) {
+        return { ...current, added: current.added?.filter((item) => `plan-${item.id}` !== id) };
+      }
+      const times = { ...current.times };
+      delete times[id];
+      return { ...current, times, removed: [...(current.removed ?? []), id] };
+    });
+  }
+
+  function resetTime(id: string) {
+    setOpenKey(null);
+    change((current) => {
+      const times = { ...current.times };
+      delete times[id];
+      return { ...current, times };
+    });
+  }
+
+  function save() {
+    if (!form) return;
+    const name = form.name.trim();
+    if (form.key === null && !name) return setError('Escreva o que vai fazer.');
+    if (!form.start) return setError('Escolha o horário de início.');
+    if (form.end && compareTimes(form.end, form.start) <= 0) return setError('O fim precisa ser depois do início.');
+    const key = form.key;
+    const times = { start: form.start, end: form.end };
+    change((current) => {
+      if (key === null) {
+        return { ...current, added: [...(current.added ?? []), { id: newId('dia'), name, ...times }] };
+      }
+      if (key.startsWith('plan-')) {
+        return {
+          ...current,
+          added: current.added?.map((item) => (`plan-${item.id}` === key ? { ...item, ...times } : item)),
+        };
+      }
+      return { ...current, times: { ...current.times, [key]: times } };
+    });
+    setForm(null);
+    setOpenKey(null);
+    setError('');
+  }
+
+  function openForm(next: PlanForm) {
+    setError('');
+    setForm(next);
+  }
+
+  const formView = form ? (
+    <View style={styles.form}>
+      {form.key === null ? (
+        <TextField
+          label="O quê?"
+          placeholder="Ex.: Estudar para a prova"
+          value={form.name}
+          onChangeText={(name) => setForm({ ...form, name })}
+        />
+      ) : null}
+      <View style={styles.formRow}>
+        <View style={styles.flex}>
+          <TimeField label="Início" value={form.start} onChange={(start) => setForm({ ...form, start })} />
+        </View>
+        <View style={styles.flex}>
+          <TimeField
+            label="Fim (opcional)"
+            value={form.end}
+            clearable
+            defaultTime={form.start || undefined}
+            onChange={(end) => setForm({ ...form, end })}
+          />
+        </View>
+      </View>
+      {error ? (
+        <Text accessibilityRole="alert" style={styles.error}>
+          {error}
+        </Text>
+      ) : null}
+      <View style={styles.formRow}>
+        <View style={styles.flex}>
+          <ActionButton label="Cancelar" variant="secondary" onPress={() => setForm(null)} />
+        </View>
+        <View style={styles.flex}>
+          <ActionButton label="Salvar" onPress={save} />
+        </View>
+      </View>
+    </View>
+  ) : null;
+
+  return (
+    <View style={styles.block}>
+      <Text style={styles.blockTitle}>Agenda</Text>
+      {items.map((item) => {
+        const time = `${formatMinutes(item.start)}${item.end > item.start ? `–${formatMinutes(item.end)}` : ''}`;
+        const title = `${item.emoji ? `${item.emoji} ` : ''}${item.title}`;
+        const isOpen = openKey === item.id;
+        const isMoved = !!plan.times?.[item.id];
+        const isAdded = item.id.startsWith('plan-');
+        return (
+          <View key={item.id}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityState={{ expanded: isOpen }}
+              accessibilityLabel={`${time}, ${item.title}${isAdded ? ', só neste dia' : isMoved ? ', horário mudado neste dia' : ''}. Toque para ${isOpen ? 'fechar' : 'mudar'}`}
+              onPress={() => {
+                setOpenKey(isOpen ? null : item.id);
+                if (form?.key !== null) setForm(null);
+              }}
+              style={({ pressed }) => [styles.row, isOpen ? styles.rowOpen : null, pressed ? styles.pressed : null]}>
+              <Text style={styles.time}>{time}</Text>
+              <Text style={styles.rowTitle} numberOfLines={2}>
+                {title}
+                {isAdded || isMoved ? <Text style={styles.late}>{isAdded ? ' · só neste dia' : ' · mudado'}</Text> : null}
+              </Text>
+            </Pressable>
+            {isOpen && form?.key === item.id ? formView : null}
+            {isOpen && form?.key !== item.id ? (
+              <View style={styles.options}>
+                {item.kind !== 'sleep' ? (
+                  <OptionLink
+                    label="Mudar horário"
+                    onPress={() =>
+                      openForm({
+                        key: item.id,
+                        name: item.title,
+                        start: formatMinutes(item.start),
+                        end: item.end > item.start ? formatMinutes(item.end) : '',
+                      })
+                    }
+                  />
+                ) : null}
+                {isMoved ? <OptionLink label="Horário normal" onPress={() => resetTime(item.id)} /> : null}
+                <OptionLink label="Tirar deste dia" onPress={() => remove(item.id)} />
+              </View>
+            ) : null}
+          </View>
+        );
+      })}
+
+      {removedItems.length ? (
+        <View style={styles.removedList}>
+          <Text style={styles.muted}>Tirados deste dia:</Text>
+          {removedItems.map((item) => (
+            <OptionLink
+              key={item.id}
+              label={`↺ ${item.title}`}
+              onPress={() => change((current) => ({ ...current, removed: current.removed?.filter((id) => id !== item.id) }))}
+            />
+          ))}
+        </View>
+      ) : null}
+
+      {form?.key === null ? (
+        formView
+      ) : (
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => {
+            setOpenKey(null);
+            openForm({ key: null, name: '', start: '', end: '' });
+          }}
+          style={({ pressed }) => [styles.addLink, pressed ? styles.pressed : null]}>
+          <Text style={styles.addLinkText}>＋ Adicionar neste dia</Text>
+        </Pressable>
+      )}
+    </View>
+  );
+}
+
+/** A small action under an open item of a future day. */
+function OptionLink({ label, onPress }: { label: string; onPress: () => void }) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      onPress={onPress}
+      style={({ pressed }) => [styles.option, pressed ? styles.pressed : null]}>
+      <Text style={styles.optionText}>{label}</Text>
+    </Pressable>
   );
 }
 
@@ -443,8 +664,41 @@ const styles = themedStyles(() => ({
   navCenter: {
     flex: 1,
     minHeight: 42,
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
+    gap: 6,
+    borderRadius: 21,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.background,
+  },
+  calIcon: {
+    width: 16,
+    height: 15,
+    borderWidth: 1.5,
+    borderColor: colors.primary,
+    borderRadius: 3,
+    overflow: 'hidden',
+  },
+  calIconTop: {
+    height: 3.5,
+    backgroundColor: colors.primary,
+  },
+  calIconGrid: {
+    flex: 1,
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignContent: 'center',
+    justifyContent: 'center',
+    gap: 2,
+    paddingHorizontal: 2,
+  },
+  calIconDot: {
+    width: 3,
+    height: 2.5,
+    borderRadius: 1,
+    backgroundColor: colors.primary,
   },
   navLabel: {
     color: colors.ink,
@@ -514,6 +768,7 @@ const styles = themedStyles(() => ({
   },
   options: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: 8,
     paddingLeft: 102,
     paddingTop: 4,
@@ -544,6 +799,37 @@ const styles = themedStyles(() => ({
     width: 18,
     textAlign: 'center',
     color: colors.muted,
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  form: {
+    gap: 10,
+    paddingVertical: 8,
+  },
+  formRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  flex: {
+    flex: 1,
+  },
+  error: {
+    color: colors.danger,
+    fontSize: 13,
+  },
+  removedList: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: 8,
+    paddingTop: 6,
+  },
+  addLink: {
+    alignSelf: 'flex-start',
+    paddingVertical: 8,
+  },
+  addLinkText: {
+    color: colors.primary,
     fontSize: 14,
     fontWeight: '700',
   },

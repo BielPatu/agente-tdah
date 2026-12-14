@@ -160,6 +160,35 @@ export function buildTodayItems(
     });
   }
 
+  // Planned ahead for this date only (Hoje → outros dias): added, taken off, moved.
+  const plan = date ? routine.dayPlans?.[date] : undefined;
+  if (plan) {
+    for (const added of plan.added ?? []) {
+      const start = toMinutes(added.start);
+      const end = added.end.trim() ? toMinutes(added.end) : start;
+      if (start === null || end === null || end < start) continue;
+      items.push({
+        id: `plan-${added.id}`,
+        kind: 'block',
+        title: added.name,
+        start,
+        end,
+        emoji: emojiOr(added.emoji, 'block'),
+      });
+    }
+    const removed = new Set(plan.removed ?? []);
+    const planned = items
+      .filter((item) => !removed.has(item.id))
+      .map((item) => {
+        const times = plan.times?.[item.id];
+        if (!times) return item;
+        const start = toMinutes(times.start);
+        const end = times.end.trim() ? toMinutes(times.end) : start;
+        return start === null || end === null || end < start ? item : { ...item, start, end };
+      });
+    return planned.sort((a, b) => a.start - b.start || a.end - b.end);
+  }
+
   return items.sort((a, b) => a.start - b.start || a.end - b.end);
 }
 

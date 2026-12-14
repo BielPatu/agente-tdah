@@ -6,7 +6,9 @@ import { useSQLiteContext } from 'expo-sqlite';
 import { useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
 
+import { BackupSection } from '@/components/backup-section';
 import { ActionButton, Card, colors, themedStyles } from '@/components/mvp-ui';
+import { PermissionItem } from '@/components/permissions-card';
 import { useAuth } from '@/lib/auth';
 import { backupErrorMessage, useBackup } from '@/lib/backup';
 import { HISTORY_RETENTION_DAYS } from '@/lib/behavior';
@@ -83,6 +85,14 @@ export function PrivacyCard() {
         </Link>
       </View>
 
+      {backup.canUse ? (
+        <View style={styles.backupRow}>
+          <PermissionItem title="☁️ Backup no Google Drive" granted={backup.isEnabled && !backup.error} onLabel="Ligado">
+            <BackupSection />
+          </PermissionItem>
+        </View>
+      ) : null}
+
       <ActionButton
         label={busy === 'export' ? 'Preparando…' : 'Exportar meus dados'}
         variant="secondary"
@@ -136,6 +146,11 @@ const styles = themedStyles(() => ({
     color: colors.muted,
     fontSize: 14,
     lineHeight: 20,
+  },
+  backupRow: {
+    borderTopWidth: 1,
+    borderBottomWidth: 1,
+    borderColor: colors.border,
   },
   links: {
     flexDirection: 'row',

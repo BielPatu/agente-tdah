@@ -5,13 +5,11 @@ import * as ImagePicker from 'expo-image-picker';
 import { Children, isValidElement, useEffect, useState, type ReactNode } from 'react';
 import { AppState, Linking, Platform, Pressable, Text, View } from 'react-native';
 
-import { BackupSection } from '@/components/backup-section';
 import { CalendarSyncCard } from '@/components/calendar-sync-card';
 import { ExactAlarmCard } from '@/components/exact-alarm-card';
 import { ActionButton, brand, Card, colors, themedStyles } from '@/components/mvp-ui';
 import { isAlarmAvailable } from '@/lib/alarm';
 import { useAuth } from '@/lib/auth';
-import { useBackup } from '@/lib/backup';
 import { useCalendarSync } from '@/lib/calendar-sync';
 import { useClassroom } from '@/lib/classroom';
 import { CALENDAR_SCOPE, GoogleError, grantedScopes } from '@/lib/google';
@@ -43,7 +41,6 @@ export function PermissionsCard() {
   const { user } = useAuth();
   const classroom = useClassroom();
   const calendar = useCalendarSync();
-  const backup = useBackup();
   const [notifications, setNotifications] = useState<Status>(null);
   const [exactAlarm, setExactAlarm] = useState<Status>(null);
   const [camera, setCamera] = useState<Status>(null);
@@ -160,12 +157,6 @@ export function PermissionsCard() {
           <CalendarSyncCard embedded />
         </PermissionItem>
 
-        {backup.canUse ? (
-          <PermissionItem title="☁️ Backup no Google Drive" granted={backup.isEnabled && !backup.error}>
-            <BackupSection />
-          </PermissionItem>
-        ) : null}
-
         {classroom.isAvailable ? (
           <PermissionItem title="🏫 Google Classroom" granted={classroom.connected}>
             <Text style={styles.body}>
@@ -211,13 +202,16 @@ function Sections({ children }: { children: ReactNode }) {
 }
 
 /** Closed: the name and "Permitido"/"Desligado". Open: the details and the button. */
-function PermissionItem({
+export function PermissionItem({
   title,
   granted,
+  onLabel = 'Permitido',
   children,
 }: {
   title: string;
   granted: boolean;
+  /** The word shown when on ("Permitido", "Ligado"…). */
+  onLabel?: string;
   children: ReactNode;
 }) {
   const [isOpen, setIsOpen] = useState(false);
@@ -226,7 +220,7 @@ function PermissionItem({
       <Pressable
         accessibilityRole="button"
         accessibilityState={{ expanded: isOpen }}
-        accessibilityLabel={`${title}: ${granted ? 'permitido' : 'desligado'}. ${isOpen ? 'Toque para recolher' : 'Toque para ver'}`}
+        accessibilityLabel={`${title}: ${granted ? onLabel.toLowerCase() : 'desligado'}. ${isOpen ? 'Toque para recolher' : 'Toque para ver'}`}
         onPress={() => setIsOpen((open) => !open)}
         style={({ pressed }) => [styles.itemHeader, pressed ? styles.pressed : null]}>
         <Text style={styles.title} numberOfLines={1}>
@@ -235,7 +229,7 @@ function PermissionItem({
         <View style={styles.badge}>
           <View style={[styles.badgeDot, granted ? styles.badgeDotOn : styles.badgeDotOff]} />
           <Text style={styles.badgeText}>
-            {granted ? 'Permitido' : 'Desligado'}
+            {granted ? onLabel : 'Desligado'}
           </Text>
         </View>
         <Text style={styles.chevron}>{isOpen ? '⌃' : '⌄'}</Text>

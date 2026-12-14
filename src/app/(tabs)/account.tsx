@@ -42,7 +42,7 @@ import {
   type ClassEvent,
   type Weekday,
 } from '@/lib/schedule';
-import { LINK_KINDS, normalizeLink, useSubjectLinks } from '@/lib/subject-links';
+import { LINK_KINDS, normalizeAnyLink, normalizeLink, otherLinks, useSubjectLinks } from '@/lib/subject-links';
 import { compareTimes, oneHourAfter, rangeProblem, toMinutes } from '@/lib/time';
 import { useThemeMode } from '@/lib/theme';
 
@@ -511,7 +511,8 @@ function EventEditor({
   const chosenCourseId = courseTouched
     ? courseId
     : (courseId ?? (title.trim() ? (suggestCourse(title, classroom.courses)?.id ?? null) : null));
-  const [notebookLink, setNotebookLink] = useState(savedLinks.notebook ?? '');
+  // Any other links (NotebookLM, Drive, YouTube…); "＋ Adicionar link" puts an empty one here.
+  const [extraLinks, setExtraLinks] = useState<string[]>(() => otherLinks(savedLinks));
   const [error, setError] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
   const scrollRef = useRef<ScrollViewInstance>(null);
@@ -522,19 +523,13 @@ function EventEditor({
     if (!title.trim()) return setError('Dê um nome à disciplina.');
     const problem = rangeProblem(start, end);
     if (problem) return setError(problem);
-    for (const [kind, text] of [
-      ['classroom', classroomLink],
-      ['notebook', notebookLink],
-    ] as const) {
-      if (normalizeLink(text, kind) === null) {
-        return setError(
-          `Não encontrei um link do ${LINK_KINDS[kind].label} no que foi colado. ${
-            kind === 'notebook'
-              ? 'Abra o caderno (no Classroom ou no NotebookLM) e copie o endereço, ou use Compartilhar → Copiar link. Ele começa com notebook.google.com, notebooklm.google.com ou classroom.google.com.'
-              : `No Classroom, abra a turma e copie o endereço (ou use Compartilhar → Copiar link). Ele começa com ${LINK_KINDS.classroom.example.split('/')[0]}.`
-          }`,
-        );
-      }
+    if (!classroom.connected && normalizeLink(classroomLink, 'classroom') === null) {
+      return setError(
+        `Não encontrei um link do ${LINK_KINDS.classroom.label} no que foi colado. No Classroom, abra a turma e copie o endereço (ou use Compartilhar → Copiar link). Ele começa com ${LINK_KINDS.classroom.example.split('/')[0]}.`,
+      );
+    }
+    if (extraLinks.some((link) => normalizeAnyLink(link) === null)) {
+      return setError('Um dos links não parece um endereço. Copie o link completo (ex.: https://…).');
     }
 
     let isoDate: string | undefined;
@@ -581,7 +576,7 @@ function EventEditor({
         classroom: classroom.connected
           ? course?.alternateLink
           : (normalizeLink(classroomLink, 'classroom') ?? undefined),
-        notebook: normalizeLink(notebookLink, 'notebook') ?? undefined,
+        others: extraLinks.map((link) => normalizeAnyLink(link)).filter((link): link is string => !!link),
       });
       if (classroom.connected) {
         const before = classroom.courseFor(draft.title)?.id ?? null;
@@ -703,8 +698,8 @@ function EventEditor({
 
             <Text style={styles.fieldLabel}>Links da turma (opcional)</Text>
             <Text style={styles.secondaryText}>
-              Cole o endereço da turma no Classroom e do caderno da turma (do Classroom ou do NotebookLM). Eles valem para
-              todos os horários de “{title.trim() || 'esta disciplina'}”.
+              Classroom, NotebookLM, Drive, YouTube, o site da matéria… Eles valem para todos os horários de
+              “{title.trim() || 'esta disciplina'}”.
             </Text>
             {classroom.connected ? (
               <CoursePicker
@@ -725,15 +720,38 @@ function EventEditor({
                 keyboardType="url"
               />
             )}
-            <TextField
-              label="Caderno da turma"
-              placeholder={LINK_KINDS.notebook.example}
-              value={notebookLink}
-              onChangeText={setNotebookLink}
-              autoCapitalize="none"
-              autoCorrect={false}
-              keyboardType="url"
-            />
+            {extraLinks.map((link, index) => (
+              <View key={index} style={styles.linkRow}>
+                <View style={styles.linkField}>
+                  <TextField
+                    label={`Link ${index + 1}`}
+                    placeholder="Cole o link aqui"
+                    value={link}
+                    onChangeText={(text) =>
+                      setExtraLinks((current) => current.map((item, i) => (i === index ? text : item)))
+                    }
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    keyboardType="url"
+                    autoFocus={!link}
+                  />
+                </View>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`Remover link ${index + 1}`}
+                  hitSlop={6}
+                  onPress={() => setExtraLinks((current) => current.filter((_, i) => i !== index))}
+                  style={({ pressed }) => [styles.linkRemove, pressed ? styles.pressed : null]}>
+                  <Text style={styles.linkRemoveText}>✕</Text>
+                </Pressable>
+              </View>
+            ))}
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => setExtraLinks((current) => [...current, ''])}
+              style={({ pressed }) => [styles.addLinkButton, pressed ? styles.pressed : null]}>
+              <Text style={styles.addLinkText}>＋ Adicionar link</Text>
+            </Pressable>
 
             {error ? (
               <Text accessibilityRole="alert" style={styles.errorText}>
@@ -1014,6 +1032,34 @@ const styles = themedStyles(() => ({
   },
   daySelected: {
     backgroundColor: colors.primary,
+  },
+  linkRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    gap: 8,
+  },
+  linkField: {
+    flex: 1,
+  },
+  linkRemove: {
+    width: 40,
+    height: 50,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  linkRemoveText: {
+    color: colors.muted,
+    fontSize: 16,
+    fontWeight: '700',
+  },
+  addLinkButton: {
+    alignSelf: 'flex-start',
+    paddingVertical: 6,
+  },
+  addLinkText: {
+    color: colors.primary,
+    fontSize: 14,
+    fontWeight: '700',
   },
   dayHoliday: {
     backgroundColor: colors.tintSky,

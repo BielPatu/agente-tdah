@@ -76,7 +76,42 @@ export type Routine = {
   /** Sections the student removed: hidden in Rotina, Hoje, reminders and the board. */
   removed: RoutinePart[];
   muted: boolean;
+  /** Changes for one date only ("YYYY-MM-DD"), planned ahead from Hoje → outros dias. */
+  dayPlans?: Record<string, DayPlan>;
 };
+
+/** Something added to a single day (not to the weekly routine). */
+export type PlannedItem = { id: string; name: string; start: string; end: string; emoji?: string };
+
+/** One day's changes to what the routine and the agenda put on it. */
+export type DayPlan = {
+  /** Hoje item ids taken off that day. */
+  removed?: string[];
+  /** Hoje item id → new "HH:MM" times for that day ("" end = a reminder at that time). */
+  times?: Record<string, { start: string; end: string }>;
+  added?: PlannedItem[];
+};
+
+/** Plans this many days old are dropped (the board history keeps what happened). */
+const KEEP_PLANS_DAYS = 30;
+
+/** Changes one day's plan; an empty plan is dropped. */
+export function updateDayPlan(routine: Routine, day: string, change: (plan: DayPlan) => DayPlan): Routine {
+  const next = change(routine.dayPlans?.[day] ?? {});
+  const isEmpty = !next.removed?.length && !Object.keys(next.times ?? {}).length && !next.added?.length;
+  const dayPlans = { ...routine.dayPlans };
+  if (isEmpty) delete dayPlans[day];
+  else dayPlans[day] = next;
+  return { ...routine, dayPlans };
+}
+
+function recentPlans(plans: Record<string, DayPlan> | undefined) {
+  if (!plans) return undefined;
+  const limit = new Date();
+  limit.setDate(limit.getDate() - KEEP_PLANS_DAYS);
+  const oldest = `${limit.getFullYear()}-${String(limit.getMonth() + 1).padStart(2, '0')}-${String(limit.getDate()).padStart(2, '0')}`;
+  return Object.fromEntries(Object.entries(plans).filter(([day]) => day >= oldest));
+}
 
 /** Which "Hoje" item kinds belong to each section (for the board history). */
 export const PART_ITEM_KINDS: Record<RoutinePart, string[]> = {
@@ -221,7 +256,17 @@ function normalizeRoutine(saved: Partial<Routine> | LegacyRoutine): Routine {
   const removed = 'removed' in saved && Array.isArray(saved.removed) ? saved.removed : [];
   // A removed section has no items, whatever was saved. "Outros compromissos" removed by an
   // older version comes back (removePart ignores it).
-  const routine: Routine = { sleep, meals, focus, blocks, custom, removed: [], muted: saved.muted ?? DEFAULT_ROUTINE.muted };
+  const dayPlans = recentPlans('dayPlans' in saved ? saved.dayPlans : undefined);
+  const routine: Routine = {
+    sleep,
+    meals,
+    focus,
+    blocks,
+    custom,
+    removed: [],
+    muted: saved.muted ?? DEFAULT_ROUTINE.muted,
+    ...(dayPlans ? { dayPlans } : {}),
+  };
   return removed.reduce(removePart, routine);
 }
 

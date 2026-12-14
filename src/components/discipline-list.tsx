@@ -19,7 +19,7 @@ import {
 } from '@/lib/schedule-model';
 import { useClassroom, type SyncSummary } from '@/lib/classroom';
 import { classroomErrorMessage } from '@/lib/google-classroom';
-import { useSubjectLinks } from '@/lib/subject-links';
+import { otherLinks, useSubjectLinks } from '@/lib/subject-links';
 
 const PRIORITY_DOT: Record<Priority, string> = { Alta: '🔴', Média: '🟡', Baixa: '🔵' };
 
@@ -163,7 +163,7 @@ function DisciplineCard({
   // Several times: the pencil first asks which one to edit.
   const [choosing, setChoosing] = useState(false);
   const links = useSubjectLinks().linksFor(discipline.name);
-  const hasLinks = !!(links.classroom || links.notebook);
+  const hasLinks = !!links.classroom || otherLinks(links).length > 0;
   const days = unique(
     discipline.slots.map((slot) =>
       slot.date ? formatDueInput(slot.date).slice(0, 5) : SHORT_WEEKDAY_LABELS[slot.weekday],

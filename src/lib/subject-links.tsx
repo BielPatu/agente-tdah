@@ -4,12 +4,18 @@ import { Linking } from 'react-native';
 
 import { subjectKey } from './schedule-model';
 
-// Links of each class (by name, not by event): the Google Classroom class and its
-// NotebookLM notebook. Kept apart from the events, so sending a new timetable print
-// doesn't lose them.
+// Links of each class (by name, not by event): the Google Classroom class and any other
+// links the student adds (NotebookLM, Drive, YouTube, the course site…). Kept apart from the
+// events, so sending a new timetable print doesn't lose them.
 
-export type SubjectLinks = { classroom?: string; notebook?: string };
-export type LinkKind = keyof SubjectLinks;
+export type SubjectLinks = {
+  classroom?: string;
+  /** Any other links, in the order they were added. */
+  others?: string[];
+  /** Older versions: the class notebook. Read as one of `others`. */
+  notebook?: string;
+};
+export type LinkKind = 'classroom';
 
 const SETTINGS_KEY = 'subject-links';
 
@@ -24,25 +30,55 @@ export const LINK_KINDS: Record<
     button: 'Classroom',
     icon: '🏫',
   },
-  notebook: {
-    // The class notebook: shared inside the Classroom (opens by a classroom link), a NotebookLM
-    // notebook, or a Docs/Drive/Gemini/Colab file.
-    label: 'caderno da turma',
-    hosts: [
-      'classroom.google.com',
-      'notebook.google.com',
-      'notebooklm.google.com',
-      'notebooklm.google',
-      'gemini.google.com',
-      'docs.google.com',
-      'drive.google.com',
-      'colab.research.google.com',
-    ],
-    example: 'notebook.google.com/notebook/…',
-    button: 'Caderno',
-    icon: '📔',
-  },
 };
+
+/** The other links, with the notebook of older versions among them. */
+export function otherLinks(links: SubjectLinks) {
+  return [...(links.notebook ? [links.notebook] : []), ...(links.others ?? [])].filter(
+    (link, index, all) => all.indexOf(link) === index,
+  );
+}
+
+/** A short name for a link's button: "NotebookLM", "Drive", "YouTube"… or its site. */
+const LINK_NAMES: [RegExp, string, string][] = [
+  [/notebooklm\.google|notebook\.google/, 'NotebookLM', '📔'],
+  [/docs\.google\.com\/presentation/, 'Slides', '📊'],
+  [/docs\.google\.com\/spreadsheets/, 'Planilha', '📊'],
+  [/docs\.google\.com\/forms|forms\.gle/, 'Formulário', '📝'],
+  [/docs\.google\.com/, 'Docs', '📄'],
+  [/drive\.google\.com/, 'Drive', '📁'],
+  [/meet\.google\.com/, 'Meet', '🎥'],
+  [/classroom\.google\.com/, 'Classroom', '🏫'],
+  [/gemini\.google\.com/, 'Gemini', '✨'],
+  [/colab\.research\.google\.com/, 'Colab', '💻'],
+  [/youtube\.com|youtu\.be/, 'YouTube', '▶️'],
+  [/zoom\.us/, 'Zoom', '🎥'],
+  [/teams\.microsoft\.com/, 'Teams', '🎥'],
+  [/notion\.(so|site)/, 'Notion', '📒'],
+  [/github\.com/, 'GitHub', '💻'],
+  [/moodle/, 'Moodle', '🎓'],
+];
+
+export function linkLabel(url: string) {
+  const host = url.replace(/^https?:\/\//i, '').toLowerCase().replace(/^www\./, '');
+  const known = LINK_NAMES.find(([pattern]) => pattern.test(host));
+  if (known) return { name: known[1], icon: known[2] };
+  return { name: host.split(/[/?#]/)[0], icon: '🔗' };
+}
+
+/**
+ * Any pasted link, cleaned up (with or without "https://", picked out of a shared text).
+ * `undefined` for an empty field, `null` when there's no link in it.
+ */
+export function normalizeAnyLink(text: string): string | undefined | null {
+  const trimmed = text.trim();
+  if (!trimmed) return undefined;
+  const candidate = trimmed.match(/(?:https?:\/\/)?[a-z0-9.-]+\.[a-z]{2,}(?:[/?#][^\s<>"']*)?/i)?.[0];
+  if (!candidate) return null;
+  return (/^https?:\/\//i.test(candidate) ? candidate : `https://${candidate}`)
+    .replace(/^http:/i, 'https:')
+    .replace(/[).,;!?]+$/, '');
+}
 
 /**
  * The pasted link, cleaned up. Accepts the whole text from a "Compartilhar" button (the link
@@ -113,7 +149,12 @@ export function SubjectLinksProvider({ children }: PropsWithChildren) {
       const key = subjectKey(subject);
       if (!key) return;
       const next = { ...latest.current };
-      if (links.classroom || links.notebook) next[key] = links;
+      const others = otherLinks(links);
+      const cleaned: SubjectLinks = {
+        ...(links.classroom ? { classroom: links.classroom } : {}),
+        ...(others.length ? { others } : {}),
+      };
+      if (cleaned.classroom || cleaned.others) next[key] = cleaned;
       else delete next[key];
       latest.current = next;
       setAll(next);

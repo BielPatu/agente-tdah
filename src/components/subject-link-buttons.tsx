@@ -4,28 +4,31 @@
 import { Pressable, Text, View } from 'react-native';
 
 import { colors, themedStyles } from '@/components/mvp-ui';
-import { LINK_KINDS, openSubjectLink, useSubjectLinks, type LinkKind } from '@/lib/subject-links';
+import { linkLabel, openSubjectLink, otherLinks, useSubjectLinks } from '@/lib/subject-links';
 
-/** "🏫 Classroom" / "📓 NotebookLM" for a class, when its links were saved. Nothing otherwise. */
+/** "🏫 Classroom", "📔 NotebookLM", "📁 Drive"… for a class, when its links were saved. Nothing otherwise. */
 export function SubjectLinkButtons({ subject }: { subject: string | undefined }) {
   const links = useSubjectLinks().linksFor(subject);
-  const kinds = (Object.keys(LINK_KINDS) as LinkKind[]).filter((kind) => links[kind]);
-  if (!kinds.length) return null;
+  const all = [...(links.classroom ? [links.classroom] : []), ...otherLinks(links)];
+  if (!all.length) return null;
   return (
     <View style={styles.row}>
-      {kinds.map((kind) => (
-        <Pressable
-          key={kind}
-          accessibilityRole="link"
-          accessibilityLabel={`Abrir ${subject} no ${LINK_KINDS[kind].label}`}
-          hitSlop={4}
-          onPress={() => openSubjectLink(links[kind]!)}
-          style={({ pressed }) => [styles.button, pressed ? styles.pressed : null]}>
-          <Text style={styles.text}>
-            {LINK_KINDS[kind].icon} {LINK_KINDS[kind].button} ↗
-          </Text>
-        </Pressable>
-      ))}
+      {all.map((url) => {
+        const { name, icon } = linkLabel(url);
+        return (
+          <Pressable
+            key={url}
+            accessibilityRole="link"
+            accessibilityLabel={`Abrir ${subject} no ${name}`}
+            hitSlop={4}
+            onPress={() => openSubjectLink(url)}
+            style={({ pressed }) => [styles.button, pressed ? styles.pressed : null]}>
+            <Text style={styles.text} numberOfLines={1}>
+              {icon} {name} ↗
+            </Text>
+          </Pressable>
+        );
+      })}
     </View>
   );
 }
